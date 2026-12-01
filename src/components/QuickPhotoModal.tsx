@@ -441,10 +441,10 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
               <CloudUpload className="h-3.5 w-3.5" />
               <span>
                 {syncingAll
-                  ? 'Mengunggah...'
+                  ? 'Mengunggah ke Drive & Sheet...'
                   : localPendingCount > 0
-                    ? `Kirim ke Drive (${localPendingCount})`
-                    : 'Sinkron ke Drive'}
+                    ? `Kirim ke Drive & Sheet (${localPendingCount})`
+                    : 'Sinkron ke Drive & Sheet'}
               </span>
             </button>
           </div>

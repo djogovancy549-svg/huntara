@@ -345,7 +345,7 @@ function handlePhotoUpload(payload) {
   const decodedBlob = Utilities.newBlob(Utilities.base64Decode(match[2]), mimeType);
 
   const labelSlot = getSlotLabel(slotKey);
-  const fileName = unitId + "_" + labelSlot + "_" + Utilities.formatDate(new Date(), "GMT+8", "yyyyMMdd_HHmmss") + "." + ext;
+  const fileName = unitId + "_" + labelSlot + "_" + Utilities.formatDate(new Date(), "Asia/Makassar", "yyyyMMdd_HHmmss") + "." + ext;
   decodedBlob.setName(fileName);
 
   const file = folderUnit.createFile(decodedBlob);
@@ -424,7 +424,7 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
         sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
       }
       if (dateColIdx !== -1) {
-        sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
+        sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "Asia/Makassar", "yyyy-MM-dd HH:mm:ss"));
       }
       if (folderColIdx !== -1 && folderUrl) {
         sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
@@ -440,7 +440,7 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
       var rowNum = numericBnba + 1;
       if (photoColIdx !== -1) sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
       if (progressColIdx !== -1 && progressPercent !== undefined) sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
-      if (dateColIdx !== -1) sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
+      if (dateColIdx !== -1) sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "Asia/Makassar", "yyyy-MM-dd HH:mm:ss"));
       if (folderColIdx !== -1 && folderUrl) sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
     }
   }
@@ -474,7 +474,7 @@ function handleUnitSync(payload) {
       if (denahColIdx !== -1 && perubahanDenah !== undefined) sheet.getRange(rowNum, denahColIdx + 1).setValue(perubahanDenah ? "YA" : "TIDAK");
       if (ketDenahColIdx !== -1 && keteranganDenah) sheet.getRange(rowNum, ketDenahColIdx + 1).setValue(keteranganDenah);
       if (dateColIdx !== -1) {
-        sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
+        sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "Asia/Makassar", "yyyy-MM-dd HH:mm:ss"));
       }
       break;
     }
@@ -490,6 +490,15 @@ function getOrCreateFolder(parentFolder, folderName) {
   const folders = parentFolder.getFoldersByName(folderName);
   if (folders.hasNext()) return folders.next();
   return parentFolder.createFolder(folderName);
+}
+
+function mapSlotToHeaderName(slotKey) {
+  const map = {
+    foto0: "FOTO_0_DEPAN", foto0_samping: "FOTO_0_SAMPING", foto0_dalam: "FOTO_0_DALAM", foto0_mck: "FOTO_0_MCK",
+    foto50: "FOTO_50_DEPAN", foto50_samping: "FOTO_50_SAMPING", foto50_dalam: "FOTO_50_DALAM", foto50_mck: "FOTO_50_MCK",
+    foto100_1: "FOTO_100_DEPAN", foto100_samping: "FOTO_100_SAMPING", foto100_2: "FOTO_100_DALAM", foto100_3: "FOTO_100_MCK"
+  };
+  return map[slotKey] || ("FOTO_" + String(slotKey).toUpperCase());
 }
 
 function getSlotLabel(slotKey) {

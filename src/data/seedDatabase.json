@@ -2962,64 +2962,82 @@
   "batches": [],
   "users": [
     {
+      "id": "usr_huntara_main",
+      "username": "huntara",
+      "email": "huntara@bnpb-ntt.go.id",
+      "passwordHash": "scrypt$f6a6645fcc09c55943db41524172028a$116d42304d385a14ba372b40b0d4d930e61a771cf9a026c19704d2c98356728b76d1ea58304f531100d8e9356ec3d9414ea802b13101fcb6c110d013366cd17c",
+      "clientVerifier": "sha256$f6a6645fcc09c55943db41524172028a$6639a1ab1a6f2796d6f951a3062d2b5e2d5a60e1efb6cfcf98aa00b2baafbdf7",
+      "nama": "Administrator Utama Huntara",
+      "perusahaan": "SIM-HUNTARA BNPB NTT",
+      "jabatan": "Koordinator Pelaksana",
+      "vendorId": "vendor-emka-utama",
+      "role": "admin",
+      "createdAt": "2026-12-01"
+    },
+    {
       "id": "usr_admin",
       "username": "admin",
       "email": "emka.utama@gmail.com",
-      "password": "admin",
       "nama": "Ir. M. Kasim",
       "perusahaan": "PT. EM KA JAYA UTAMA",
       "jabatan": "Direktur Utama",
       "vendorId": "vendor-emka-utama",
       "role": "admin",
-      "createdAt": "2026-11-20"
+      "createdAt": "2026-11-20",
+      "passwordHash": "scrypt$7c6e238a44c0f85ca8cf4086c8e0f4f7$ea73bc860f2c889db2455c91250e03a301859bccb37b75258ef944a66666026db98cf2cb5877d7a1553cfe50fffcf55c2a27b9a4ba3ae8b2ce9a0934c7815b6c",
+      "clientVerifier": "sha256$7c6e238a44c0f85ca8cf4086c8e0f4f7$cc19c385348183da3d6817edd84931d315ab7299060fc0e8ae5e27b0285f9260"
     },
     {
       "id": "usr_mbay_indah",
       "username": "MIHUNTARA",
       "email": "mbay.indah@gmail.com",
-      "password": "1234",
       "nama": "SAMSUDIN ISMAIL",
       "perusahaan": "CV. MBAY INDAH",
       "jabatan": "Direktur",
       "vendorId": "vendor-mbay-indah",
       "role": "vendor",
-      "createdAt": "2026-11-28"
+      "createdAt": "2026-11-28",
+      "passwordHash": "scrypt$6135fcb56c637d56a54db8b59800b3ba$9f7892f10e2e67d7cf507826748520e9ce1eb2fd9c2598ad6df06b803fee8d0de8f2a7a0403a7bbe28bc877ba2559bc14fd4ac2a76c154356a4aa8d599eed14b",
+      "clientVerifier": "sha256$6135fcb56c637d56a54db8b59800b3ba$a5c9111f1f0db4edf6a0df75e9056bd40c169fe62094ba2d96617d0f78b6e208"
     },
     {
       "id": "usr_mbay_indah_alias",
       "username": "mbayindah",
       "email": "mbay.indah@gmail.com",
-      "password": "1234",
       "nama": "SAMSUDIN ISMAIL",
       "perusahaan": "CV. MBAY INDAH",
       "jabatan": "Direktur",
       "vendorId": "vendor-mbay-indah",
       "role": "vendor",
-      "createdAt": "2026-11-28"
+      "createdAt": "2026-11-28",
+      "passwordHash": "scrypt$a8b6ec87b45e4ea23bab26bb7066f10b$6fbb90f39510b18fa9a3f83189ea2cff3a63ba516abd795d3d171570985b1755613ea6cb3683e3ae079d16b6ed892bc43dfd0433cba4f7cf664685ea55b0b46e",
+      "clientVerifier": "sha256$a8b6ec87b45e4ea23bab26bb7066f10b$5c24e4cca6e01e3df13e5e2cd6141773fb27a4dd70f00270ed93664edb987ee5"
     },
     {
       "id": "usr_emka_utama",
       "username": "emkautama",
       "email": "emka.utama@gmail.com",
-      "password": "1234",
       "nama": "HILARIUS MBUSA",
       "perusahaan": "CV. EM KA UTAMA",
       "jabatan": "Direktur",
       "vendorId": "vendor-emka-utama",
       "role": "vendor",
-      "createdAt": "2026-11-20"
+      "createdAt": "2026-11-20",
+      "passwordHash": "scrypt$c8b817ce0206eccc1b1e22ed60a59533$e1f71efeb9137010a9349476e66589ada17c9471fc0461c985da4362913737e95c727918d12b369e4aea9db66d31fe262eefa164016f049f7bc61e532494422c",
+      "clientVerifier": "sha256$c8b817ce0206eccc1b1e22ed60a59533$3fe2fff7213ce458094aff1dd14356ace9b08ac85d1ba42fb96c008a82cecdd6"
     },
     {
       "id": "usr_tahta_permata",
       "username": "tahtapermata",
       "email": "tahta.permata@gmail.com",
-      "password": "1234",
       "nama": "RIKKY MEIZAR",
       "perusahaan": "CV. TAHTA PERMATA JAYA",
       "jabatan": "Direktur",
       "vendorId": "vendor-tahta-permata",
       "role": "vendor",
-      "createdAt": "2026-11-20"
+      "createdAt": "2026-11-20",
+      "passwordHash": "scrypt$23f2a84d1ba4afe6fe41f66c5a02d4e0$6eca2b106cdfdc4468350b666b1ab8484d6c6ed6d27a631669d0211ebb364d3010fd09c3951c1c8f9d764aabb5fb062412c50e24e365316a1ed1ed5270458c2e",
+      "clientVerifier": "sha256$23f2a84d1ba4afe6fe41f66c5a02d4e0$0770a220db69b14e70f848c2ba37c9afbb09eb160d2d7ba5e15b9c023e8f16b1"
     }
   ]
 }

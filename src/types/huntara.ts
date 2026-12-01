@@ -159,7 +159,8 @@ export interface UserAccount {
   id: string;
   username: string;
   email: string;
-  password?: string;
+  passwordHash?: string;
+  clientVerifier?: string;
   nama: string;
   perusahaan: string;
   jabatan: string;
@@ -259,7 +260,12 @@ export interface SecurityEventItem {
     | 'AUDIT_SCAN'
     | 'AI_ANALYSIS'
     | 'RATE_LIMIT'
-    | 'POLICY_UPDATE';
+    | 'POLICY_UPDATE'
+    | 'LOGIN_SUCCESS'
+    | 'LOGIN_FAILED'
+    | 'LOGIN_LOCKOUT'
+    | 'LOGOUT'
+    | 'BOT_HONEYPOT_BLOCKED';
   severity: 'INFO' | 'WARNING' | 'CRITICAL';
   message: string;
 }

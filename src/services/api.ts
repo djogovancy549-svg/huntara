@@ -1,8 +1,49 @@
 import seedDatabase from '../data/seedDatabase.json';
-import { DatabaseState, GoogleSheetRow } from '../types/huntara';
+import { DatabaseState, GoogleSheetRow, UserAccount } from '../types/huntara';
 import { buildSecurityAuditReport, runLocalSecurityAnalysis } from '../utils/securityAnalyzer';
 
 const LOCAL_DB_STORAGE_KEY = 'sim_huntara_db_v1';
+
+// Kept strictly in JS memory (never written to localStorage/sessionStorage)
+let inMemoryAuthToken: string | null = null;
+const staticFailTracker = new Map<string, { count: number; firstAttemptAt: number; lockedUntil: number }>();
+
+export class ApiHttpError extends Error {
+  status: number;
+  retryAfterSeconds?: number;
+  remainingAttempts?: number;
+  locked?: boolean;
+  botBlocked?: boolean;
+  unauthorized?: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    meta?: {
+      retryAfterSeconds?: number;
+      remainingAttempts?: number;
+      locked?: boolean;
+      botBlocked?: boolean;
+      unauthorized?: boolean;
+    }
+  ) {
+    super(message);
+    this.name = 'ApiHttpError';
+    this.status = status;
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
+    this.remainingAttempts = meta?.remainingAttempts;
+    this.locked = meta?.locked;
+    this.botBlocked = meta?.botBlocked;
+    this.unauthorized = meta?.unauthorized;
+  }
+}
+
+export interface LoginResponse {
+  ok: boolean;
+  token: string;
+  expiresAt?: number;
+  user: UserAccount;
+}
 
 export interface SheetPullResponse {
   status: 'success' | 'error';
@@ -29,6 +70,15 @@ export interface SheetSyncUnitResponse {
   message?: string;
 }
 
+function stripUserCredentials(user: UserAccount): UserAccount {
+  const { passwordHash: _ph, clientVerifier: _cv, ...safe } = user;
+  return safe;
+}
+
+function stripUsersList(users: UserAccount[]): UserAccount[] {
+  return Array.isArray(users) ? users.map(stripUserCredentials) : [];
+}
+
 function getBundledSeed(): DatabaseState {
   return JSON.parse(JSON.stringify(seedDatabase)) as DatabaseState;
 }
@@ -37,17 +87,27 @@ function readLocalDb(): DatabaseState {
   const seed = getBundledSeed();
   try {
     const raw = localStorage.getItem(LOCAL_DB_STORAGE_KEY);
-    if (!raw) return seed;
+    if (!raw) {
+      return {
+        ...seed,
+        users: stripUsersList(seed.users),
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
     return {
       settings: { ...seed.settings, ...(parsed.settings || {}) },
       vendors: Array.isArray(parsed.vendors) && parsed.vendors.length > 0 ? parsed.vendors : seed.vendors,
       units: Array.isArray(parsed.units) && parsed.units.length > 0 ? parsed.units : seed.units,
       batches: Array.isArray(parsed.batches) ? parsed.batches : seed.batches,
-      users: Array.isArray(parsed.users) && parsed.users.length > 0 ? parsed.users : seed.users,
+      users: stripUsersList(
+        Array.isArray(parsed.users) && parsed.users.length > 0 ? parsed.users : seed.users
+      ),
     };
   } catch {
-    return seed;
+    return {
+      ...seed,
+      users: stripUsersList(seed.users),
+    };
   }
 }
 
@@ -58,7 +118,7 @@ function writeLocalDb(partial: Partial<DatabaseState>): DatabaseState {
     vendors: Array.isArray(partial.vendors) ? partial.vendors : current.vendors,
     units: Array.isArray(partial.units) ? partial.units : current.units,
     batches: Array.isArray(partial.batches) ? partial.batches : current.batches,
-    users: Array.isArray(partial.users) ? partial.users : current.users,
+    users: stripUsersList(Array.isArray(partial.users) ? partial.users : current.users),
   };
   try {
     localStorage.setItem(LOCAL_DB_STORAGE_KEY, JSON.stringify(next));
@@ -68,16 +128,57 @@ function writeLocalDb(partial: Partial<DatabaseState>): DatabaseState {
   return next;
 }
 
+async function sha256HexBrowser(input: string): Promise<string> {
+  const encoded = new TextEncoder().encode(input);
+  const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function verifyStaticClientPassword(plain: string, verifier?: string): Promise<boolean> {
+  if (!verifier || !verifier.startsWith('sha256$')) return false;
+  const parts = verifier.split('$');
+  if (parts.length !== 3) return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const computed = await sha256HexBrowser(`${salt}:${plain}`);
+  return constantTimeHexEqual(computed, expectedHex);
+}
+
 async function tryJsonFetch<T>(url: string, init?: RequestInit): Promise<T | null> {
   try {
-    const res = await fetch(url, init);
+    const headers = new Headers(init?.headers || {});
+    if (inMemoryAuthToken && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${inMemoryAuthToken}`);
+    }
+    const res = await fetch(url, { ...init, headers });
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       return null;
     }
     const json = await res.json();
     if (!res.ok) {
-      throw new Error(json?.message || json?.error || `HTTP ${res.status}`);
+      throw new ApiHttpError(
+        json?.message || json?.error || `HTTP ${res.status}`,
+        res.status,
+        {
+          retryAfterSeconds: typeof json?.retryAfterSeconds === 'number' ? json.retryAfterSeconds : undefined,
+          remainingAttempts: typeof json?.remainingAttempts === 'number' ? json.remainingAttempts : undefined,
+          locked: Boolean(json?.locked),
+          botBlocked: Boolean(json?.botBlocked),
+          unauthorized: Boolean(json?.unauthorized),
+        }
+      );
     }
     return json as T;
   } catch (err) {
@@ -89,14 +190,128 @@ async function tryJsonFetch<T>(url: string, init?: RequestInit): Promise<T | nul
 }
 
 export const api = {
+  getSessionToken(): string | null {
+    return inMemoryAuthToken;
+  },
+
+  async login(username: string, password: string, honeypot = ''): Promise<LoginResponse> {
+    if (honeypot.trim().length > 0) {
+      throw new ApiHttpError(
+        'Permintaan login otomatis diblokir oleh verifikasi keamanan formulir.',
+        400,
+        { botBlocked: true }
+      );
+    }
+
+    try {
+      const serverRes = await tryJsonFetch<LoginResponse>('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, honeypot }),
+      });
+      if (serverRes?.ok && serverRes.token && serverRes.user) {
+        inMemoryAuthToken = serverRes.token;
+        return {
+          ...serverRes,
+          user: stripUserCredentials(serverRes.user),
+        };
+      }
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        throw err;
+      }
+      // Static-host fallback only if backend is unreachable
+    }
+
+    const now = Date.now();
+    const userLower = username.trim().toLowerCase();
+    const lockRecord = staticFailTracker.get(userLower);
+    if (lockRecord && lockRecord.lockedUntil > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((lockRecord.lockedUntil - now) / 1000));
+      throw new ApiHttpError(
+        `Akun sementara dikunci karena salah password berulang. Coba lagi dalam ${retryAfterSeconds} detik.`,
+        429,
+        { locked: true, retryAfterSeconds }
+      );
+    }
+
+    const seed = getBundledSeed();
+    const matched = seed.users.find(
+      (u) =>
+        u.username.trim().toLowerCase() === userLower ||
+        u.email.trim().toLowerCase() === userLower
+    );
+    const verified = matched ? await verifyStaticClientPassword(password, matched.clientVerifier) : false;
+
+    if (!matched || !verified) {
+      const curFail =
+        !lockRecord || now - lockRecord.firstAttemptAt > 10 * 60_000
+          ? { count: 1, firstAttemptAt: now, lockedUntil: 0 }
+          : { ...lockRecord, count: lockRecord.count + 1 };
+
+      if (curFail.count >= 5) {
+        curFail.lockedUntil = now + 5 * 60_000;
+        staticFailTracker.set(userLower, curFail);
+        throw new ApiHttpError(
+          'Batas 5 kali percobaan terlewati. Login dikunci selama 5 menit untuk keamanan.',
+          429,
+          { locked: true, retryAfterSeconds: 300 }
+        );
+      }
+
+      staticFailTracker.set(userLower, curFail);
+      const remainingAttempts = Math.max(1, 5 - curFail.count);
+      throw new ApiHttpError(
+        `Username atau password tidak sesuai. Sisa percobaan: ${remainingAttempts}x.`,
+        401,
+        { remainingAttempts }
+      );
+    }
+
+    staticFailTracker.delete(userLower);
+    const tokenBytes = new Uint8Array(24);
+    window.crypto.getRandomValues(tokenBytes);
+    const localToken = `local.${Array.from(tokenBytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    inMemoryAuthToken = localToken;
+
+    return {
+      ok: true,
+      token: localToken,
+      expiresAt: now + 8 * 60 * 60 * 1000,
+      user: stripUserCredentials(matched),
+    };
+  },
+
+  async logout(): Promise<void> {
+    const activeToken = inMemoryAuthToken;
+    inMemoryAuthToken = null;
+    if (!activeToken) return;
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+    } catch {
+      // Ignore network errors on logout
+    }
+  },
+
   async loadState(): Promise<DatabaseState> {
     try {
       const serverDb = await tryJsonFetch<DatabaseState>('/api/state');
       if (serverDb && Array.isArray(serverDb.units)) {
-        writeLocalDb(serverDb);
-        return serverDb;
+        const sanitized: DatabaseState = {
+          ...serverDb,
+          users: stripUsersList(serverDb.users),
+        };
+        writeLocalDb(sanitized);
+        return sanitized;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiHttpError && err.unauthorized) {
+        inMemoryAuthToken = null;
+        throw err;
+      }
       // Static host fallback
     }
     return readLocalDb();

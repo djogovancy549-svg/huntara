@@ -126,6 +126,143 @@ function resolveWebhookUrl(providedUrl?: unknown): string | null {
 
 const ACTIVE_SECURITY_HEADERS = DEFAULT_SECURITY_HEADERS;
 
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
+
+interface StoredUserRecord {
+  id: string;
+  username: string;
+  email?: string;
+  nama?: string;
+  perusahaan?: string;
+  jabatan?: string;
+  vendorId?: string;
+  role?: 'admin' | 'vendor';
+  createdAt?: string;
+  passwordHash?: string;
+  clientVerifier?: string;
+  password?: string;
+  [key: string]: unknown;
+}
+
+interface AuthTokenPayload {
+  jti: string;
+  uid: string;
+  username: string;
+  role: 'admin' | 'vendor';
+  iat: number;
+  exp: number;
+}
+
+const revokedTokenDigests = new Set<string>();
+const loginFailTracker = new Map<string, { count: number; firstAttemptAt: number; lockedUntil: number }>();
+const ipFailTracker = new Map<string, { count: number; firstAttemptAt: number; lockedUntil: number }>();
+
+function getTokenDigest(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function sanitizeUserForClient(raw: unknown): Record<string, unknown> {
+  const user = (raw && typeof raw === 'object' ? raw : {}) as StoredUserRecord;
+  const { password: _p, passwordHash: _ph, clientVerifier: _cv, ...safe } = user;
+  return safe;
+}
+
+function sanitizeUsersForClient(users: unknown[]): Record<string, unknown>[] {
+  return Array.isArray(users) ? users.map(sanitizeUserForClient) : [];
+}
+
+function verifyScryptPassword(plain: string, storedHash?: unknown): boolean {
+  if (typeof storedHash !== 'string' || !storedHash.startsWith('scrypt$')) return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3) return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(plain, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function signAuthToken(user: StoredUserRecord): { token: string; expiresAt: number } {
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+  const payload: AuthTokenPayload = {
+    jti: crypto.randomBytes(12).toString('hex'),
+    uid: String(user.id || ''),
+    username: String(user.username || ''),
+    role: user.role === 'vendor' ? 'vendor' : 'admin',
+    iat: now,
+    exp: expiresAt,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+  return { token: `${encodedPayload}.${signature}`, expiresAt };
+}
+
+function verifyAuthToken(token: string): StoredUserRecord | null {
+  if (!token || typeof token !== 'string') return null;
+  if (revokedTokenDigests.has(getTokenDigest(token))) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const encodedPayload = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  if (!encodedPayload || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(encodedPayload)
+      .digest('base64url');
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+    const parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as AuthTokenPayload;
+    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null;
+
+    const db = readDb();
+    const matched = (db.users as StoredUserRecord[]).find(
+      (u) => String(u?.id || '') === parsed.uid && String(u?.username || '') === parsed.username
+    );
+    return matched || null;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== 'string') return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const token = extractBearerToken(req);
+  const user = token ? verifyAuthToken(token) : null;
+  if (!user) {
+    res.status(401).json({
+      ok: false,
+      unauthorized: true,
+      error: 'Sesi otentikasi tidak valid atau telah berakhir. Silakan masuk kembali.',
+    });
+    return;
+  }
+  (req as express.Request & { authUser?: StoredUserRecord }).authUser = user;
+  next();
+}
+
 const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function rateLimitApi(req: express.Request, res: express.Response, next: express.NextFunction) {
@@ -172,11 +309,149 @@ async function startServer() {
   app.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets')));
   app.use('/uploads', express.static(UPLOADS_DIR));
 
-  // API: Load full application state
-  app.get('/api/state', (_req, res) => {
+  // API Auth: Login with salted scrypt verification, anti-bot honeypot, and brute-force lockout
+  app.post('/api/auth/login', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const { username, password, honeypot } = req.body || {};
+
+    if (typeof honeypot === 'string' && honeypot.trim().length > 0) {
+      res.status(400).json({
+        ok: false,
+        botBlocked: true,
+        error: 'Permintaan login otomatis diblokir oleh verifikasi keamanan formulir.',
+      });
+      return;
+    }
+
+    if (
+      typeof username !== 'string' ||
+      typeof password !== 'string' ||
+      !username.trim() ||
+      !password ||
+      username.length > 128 ||
+      password.length > 128
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'Username dan password wajib diisi dengan format yang valid.',
+      });
+      return;
+    }
+
+    const usernameLower = username.trim().toLowerCase();
+    const lockKey = `${ip}:${usernameLower}`;
+
+    const ipRecord = ipFailTracker.get(ip);
+    if (ipRecord && ipRecord.lockedUntil > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((ipRecord.lockedUntil - now) / 1000));
+      res.status(429).json({
+        ok: false,
+        locked: true,
+        retryAfterSeconds,
+        error: `Terlalu banyak percobaan login dari jaringan ini. Coba lagi dalam ${retryAfterSeconds} detik.`,
+      });
+      return;
+    }
+
+    const userRecord = loginFailTracker.get(lockKey);
+    if (userRecord && userRecord.lockedUntil > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((userRecord.lockedUntil - now) / 1000));
+      res.status(429).json({
+        ok: false,
+        locked: true,
+        retryAfterSeconds,
+        error: `Akun sementara dikunci karena salah password berulang. Coba lagi dalam ${retryAfterSeconds} detik.`,
+      });
+      return;
+    }
+
+    const db = readDb();
+    const matched = (db.users as StoredUserRecord[]).find(
+      (u) =>
+        String(u?.username || '').trim().toLowerCase() === usernameLower ||
+        String(u?.email || '').trim().toLowerCase() === usernameLower
+    );
+
+    const passwordOk = matched ? verifyScryptPassword(password, matched.passwordHash) : false;
+
+    if (!matched || !passwordOk) {
+      const curUserFail =
+        !userRecord || now - userRecord.firstAttemptAt > LOGIN_WINDOW_MS
+          ? { count: 1, firstAttemptAt: now, lockedUntil: 0 }
+          : { ...userRecord, count: userRecord.count + 1 };
+
+      const curIpFail =
+        !ipRecord || now - ipRecord.firstAttemptAt > LOGIN_WINDOW_MS
+          ? { count: 1, firstAttemptAt: now, lockedUntil: 0 }
+          : { ...ipRecord, count: ipRecord.count + 1 };
+
+      if (curIpFail.count >= 15) {
+        curIpFail.lockedUntil = now + LOGIN_LOCKOUT_MS;
+      }
+      ipFailTracker.set(ip, curIpFail);
+
+      if (curUserFail.count >= LOGIN_MAX_ATTEMPTS) {
+        curUserFail.lockedUntil = now + LOGIN_LOCKOUT_MS;
+        loginFailTracker.set(lockKey, curUserFail);
+        const retryAfterSeconds = Math.ceil(LOGIN_LOCKOUT_MS / 1000);
+        res.status(429).json({
+          ok: false,
+          locked: true,
+          retryAfterSeconds,
+          error: `Batas ${LOGIN_MAX_ATTEMPTS} kali percobaan terlewati. Login dikunci selama 5 menit untuk keamanan.`,
+        });
+        return;
+      }
+
+      loginFailTracker.set(lockKey, curUserFail);
+      const remainingAttempts = Math.max(1, LOGIN_MAX_ATTEMPTS - curUserFail.count);
+      res.status(401).json({
+        ok: false,
+        remainingAttempts,
+        error: `Username atau password tidak sesuai. Sisa percobaan: ${remainingAttempts}x.`,
+      });
+      return;
+    }
+
+    loginFailTracker.delete(lockKey);
+    ipFailTracker.delete(ip);
+    const { token, expiresAt } = signAuthToken(matched);
+
+    res.json({
+      ok: true,
+      token,
+      expiresAt,
+      user: sanitizeUserForClient(matched),
+    });
+  });
+
+  // API Auth: Logout & revoke active bearer token
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      revokedTokenDigests.add(getTokenDigest(token));
+    }
+    res.json({ ok: true, message: 'Sesi telah dikunci dan token dicabut.' });
+  });
+
+  // API Auth: Verify current session token
+  app.get('/api/auth/session', (req, res) => {
+    const token = extractBearerToken(req);
+    const user = token ? verifyAuthToken(token) : null;
+    if (!user) {
+      res.status(401).json({ ok: false, unauthorized: true, error: 'Sesi belum terotentikasi.' });
+      return;
+    }
+    res.json({ ok: true, user: sanitizeUserForClient(user) });
+  });
+
+  // API: Load full application state (protected, credentials stripped)
+  app.get('/api/state', requireAuth, (_req, res) => {
     const db = readDb();
     res.json({
       ...db,
+      users: sanitizeUsersForClient(db.users),
       serverInfo: {
         port: PORT,
         localUrl: `http://localhost:${PORT}`,
@@ -186,8 +461,8 @@ async function startServer() {
     });
   });
 
-  // API: Save full state
-  app.post('/api/save-state', (req, res) => {
+  // API: Save full state (protected, server-side password hashes preserved)
+  app.post('/api/save-state', requireAuth, (req, res) => {
     try {
       const body = req.body || {};
       const db = readDb();
@@ -195,7 +470,27 @@ async function startServer() {
       if (Array.isArray(body.vendors)) db.vendors = body.vendors;
       if (Array.isArray(body.units)) db.units = body.units;
       if (Array.isArray(body.batches)) db.batches = body.batches;
-      if (Array.isArray(body.users)) db.users = body.users;
+      if (Array.isArray(body.users)) {
+        const existingUsers = db.users as StoredUserRecord[];
+        db.users = body.users.map((incomingRaw: unknown) => {
+          const incoming = (incomingRaw && typeof incomingRaw === 'object' ? incomingRaw : {}) as StoredUserRecord;
+          const prev = existingUsers.find(
+            (u) =>
+              (incoming.id && u.id === incoming.id) ||
+              (incoming.username && u.username.toLowerCase() === String(incoming.username).toLowerCase())
+          );
+          const { password: _dropPlain, passwordHash: _dropHash, clientVerifier: _dropVerifier, ...safeMeta } = incoming;
+          if (prev) {
+            return {
+              ...prev,
+              ...safeMeta,
+              passwordHash: prev.passwordHash,
+              clientVerifier: prev.clientVerifier,
+            };
+          }
+          return safeMeta;
+        });
+      }
       writeDb(db);
       res.json({ ok: true, message: 'Data berhasil disimpan ke server.', savedAt: new Date().toISOString() });
     } catch (err) {
@@ -204,7 +499,7 @@ async function startServer() {
   });
 
   // API: Upload local image file (kop surat, logo, stamp, foto)
-  app.post('/api/upload', (req, res) => {
+  app.post('/api/upload', requireAuth, (req, res) => {
     try {
       const { dataUrl, prefix = 'img' } = req.body || {};
       if (!dataUrl || typeof dataUrl !== 'string') {
@@ -237,7 +532,7 @@ async function startServer() {
   });
 
   // API: Merge data package from mobile / backup JSON
-  app.post('/api/import-merge', (req, res) => {
+  app.post('/api/import-merge', requireAuth, (req, res) => {
     try {
       const incoming = req.body || {};
       const db = readDb();
@@ -256,14 +551,17 @@ async function startServer() {
       if (Array.isArray(incoming.batches)) mergeById(db.batches as any[], incoming.batches);
 
       writeDb(db);
-      res.json({ ok: true, db });
+      res.json({
+        ok: true,
+        db: { ...db, users: sanitizeUsersForClient(db.users) },
+      });
     } catch (err) {
       res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Gagal menggabungkan data' });
     }
   });
 
   // API: Google Sheets Proxy — Pull rows via Apps Script doGet(e)
-  app.get('/api/sheets/pull', async (req, res) => {
+  app.get('/api/sheets/pull', requireAuth, async (req, res) => {
     const webhookUrl = resolveWebhookUrl(req.query.webhookUrl);
     if (!webhookUrl) {
       res.status(400).json({
@@ -311,7 +609,7 @@ async function startServer() {
   });
 
   // API: Google Sheets & Drive Proxy — Upload photo via Apps Script doPost(e)
-  app.post('/api/sheets/upload-photo', async (req, res) => {
+  app.post('/api/sheets/upload-photo', requireAuth, async (req, res) => {
     const { webhookUrl: providedUrl, ...payload } = req.body || {};
     const webhookUrl = resolveWebhookUrl(providedUrl);
     if (!webhookUrl) {
@@ -371,7 +669,7 @@ async function startServer() {
   });
 
   // API: Google Sheets Proxy — Sync unit metadata via Apps Script doPost(e)
-  app.post('/api/sheets/sync-unit', async (req, res) => {
+  app.post('/api/sheets/sync-unit', requireAuth, async (req, res) => {
     const { webhookUrl: providedUrl, ...payload } = req.body || {};
     const webhookUrl = resolveWebhookUrl(providedUrl);
     if (!webhookUrl) {
@@ -425,7 +723,7 @@ async function startServer() {
   });
 
   // API: Cyber Security Audit — Inspect server posture & database hygiene
-  app.get('/api/security/audit', (_req, res) => {
+  app.get('/api/security/audit', requireAuth, (_req, res) => {
     try {
       const db = readDb();
       const uploadCount = fs.existsSync(UPLOADS_DIR) ? fs.readdirSync(UPLOADS_DIR).length : 0;
@@ -448,7 +746,7 @@ async function startServer() {
   });
 
   // API: Local Smart Security Analysis (Zero External API Key Needed)
-  app.post('/api/security/ai-analyze', (req, res) => {
+  app.post('/api/security/ai-analyze', requireAuth, (req, res) => {
     try {
       const { focusPrompt, clientTelemetry } = req.body || {};
       const focus =

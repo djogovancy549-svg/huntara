@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Home,
   LayoutDashboard,
+  LogOut,
   Menu,
   Printer,
   RefreshCw,
@@ -29,7 +30,7 @@ import {
   UserAccount,
   Vendor,
 } from './types/huntara';
-import { api } from './services/api';
+import { api, ApiHttpError, LoginResponse } from './services/api';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
   getTodayIndonesian,
@@ -45,6 +46,7 @@ import { SecurityCenterView } from './components/SecurityCenterView';
 import { QuickPhotoModal } from './components/QuickPhotoModal';
 import { UnitModal } from './components/UnitModal';
 import { AuthModal } from './components/AuthModal';
+import { LoginView } from './components/LoginView';
 
 interface ToastState {
   id: number;
@@ -54,10 +56,11 @@ interface ToastState {
 
 export default function App() {
   const [db, setDb] = useState<DatabaseState | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [selectedVendorId, setSelectedVendorId] = useState<string>('vendor-emka-utama');
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -237,19 +240,25 @@ export default function App() {
     };
   }, [securityConfig, logSecurityEvent, notify]);
 
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
+  const loadAppDatabase = useCallback(
+    async (user: UserAccount) => {
+      setLoading(true);
+      setLoadError(null);
       try {
         const data = await api.loadState();
-        if (!mounted) return;
         if (!data.settings.targetDriveFolderId) {
           data.settings.targetDriveFolderId = DEFAULT_DRIVE_FOLDER_ID;
         }
         setDb(data);
-        const defaultAdmin = data.users.find((u) => u.role === 'admin') || data.users[0] || null;
-        setCurrentUser(defaultAdmin);
-        if (data.vendors.length > 0) {
+        if (user.role === 'vendor' && user.vendorId) {
+          setSelectedVendorId(user.vendorId);
+          setPrintConfig((prev) => ({
+            ...prev,
+            vendorId: user.vendorId,
+            batchId: data.batches[0]?.id || '',
+            singleUnitId: data.units[0]?.id || '',
+          }));
+        } else if (data.vendors.length > 0) {
           setSelectedVendorId(data.vendors[0].id);
           setPrintConfig((prev) => ({
             ...prev,
@@ -259,15 +268,83 @@ export default function App() {
           }));
         }
       } catch (err) {
-        if (mounted) setLoadError(err instanceof Error ? err.message : 'Gagal memuat aplikasi');
+        if (err instanceof ApiHttpError && err.unauthorized) {
+          setSessionToken(null);
+          setCurrentUser(null);
+          setDb(null);
+          notify('Sesi berakhir. Silakan login kembali.', 'error');
+        } else {
+          setLoadError(err instanceof Error ? err.message : 'Gagal memuat aplikasi');
+        }
       } finally {
-        if (mounted) setLoading(false);
+        setLoading(false);
       }
-    })();
-    return () => {
-      mounted = false;
+    },
+    [notify]
+  );
+
+  const handleLoginSuccess = useCallback(
+    (result: LoginResponse) => {
+      setSessionToken(result.token);
+      setCurrentUser(result.user);
+      setActiveTab('dashboard');
+      logSecurityEvent({
+        source: 'SERVER',
+        type: 'LOGIN_SUCCESS',
+        severity: 'INFO',
+        message: `Otentikasi berhasil untuk ${result.user.nama} (${result.user.username}).`,
+      });
+      notify(`Selamat datang, ${result.user.nama}!`, 'success');
+      void loadAppDatabase(result.user);
+    },
+    [loadAppDatabase, logSecurityEvent, notify]
+  );
+
+  const handleLogout = useCallback(
+    async (reason?: string) => {
+      await api.logout();
+      setSessionToken(null);
+      setCurrentUser(null);
+      setDb(null);
+      setShowAuthModal(false);
+      setMobileMenuOpen(false);
+      logSecurityEvent({
+        source: 'CLIENT',
+        type: 'LOGOUT',
+        severity: 'INFO',
+        message: reason || 'Sesi pengguna dikunci dan keluar ke gerbang login.',
+      });
+      notify(reason || 'Sesi dikunci. Silakan masuk kembali untuk mengakses data.', 'info');
+    },
+    [logSecurityEvent, notify]
+  );
+
+  // Automatic idle session lock after 30 minutes of inactivity
+  useEffect(() => {
+    if (!sessionToken) return;
+    const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+    let timer = window.setTimeout(() => {
+      void handleLogout('Sesi dikunci otomatis karena tidak ada aktivitas selama 30 menit.');
+    }, IDLE_TIMEOUT_MS);
+
+    let lastReset = Date.now();
+    const resetTimer = () => {
+      const now = Date.now();
+      if (now - lastReset < 10_000) return;
+      lastReset = now;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void handleLogout('Sesi dikunci otomatis karena tidak ada aktivitas selama 30 menit.');
+      }, IDLE_TIMEOUT_MS);
     };
-  }, []);
+
+    const events: Array<keyof WindowEventMap> = ['mousemove', 'keydown', 'click', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [sessionToken, handleLogout]);
 
   const persistState = useCallback(
     async (nextDb: DatabaseState, toastMsg?: string) => {
@@ -650,6 +727,33 @@ export default function App() {
     security: { title: 'Pusat Cyber Security & Analisis Keamanan AI', breadcrumb: 'SIM-HUNTARA NTT / Cyber Security' },
   };
 
+  if (!sessionToken || !currentUser) {
+    return (
+      <>
+        <LoginView
+          onLoginSuccess={handleLoginSuccess}
+          onLogSecurityEvent={logSecurityEvent}
+          blockedAttempts={blockedAttempts}
+          securityConfig={securityConfig}
+        />
+        {toast && (
+          <div
+            className={`no-print fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border shadow-lg flex items-center gap-2.5 text-xs font-semibold ${
+              toast.type === 'success'
+                ? 'bg-emerald-900 text-white border-emerald-700'
+                : toast.type === 'error'
+                  ? 'bg-red-900 text-white border-red-700'
+                  : 'bg-slate-900 text-white border-slate-700'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{toast.message}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
@@ -664,9 +768,16 @@ export default function App() {
   if (loadError || !db) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="bg-white border border-red-200 rounded-xl p-8 max-w-md w-full text-center space-y-3">
+        <div className="bg-white border border-red-200 rounded-xl p-8 max-w-md w-full text-center space-y-4">
           <div className="text-sm font-bold text-red-700">Gagal Memuat Aplikasi</div>
           <p className="text-xs text-slate-600">{loadError || 'Database tidak tersedia'}</p>
+          <button
+            type="button"
+            onClick={() => void handleLogout('Kembali ke halaman login.')}
+            className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+          >
+            Kembali ke Login
+          </button>
         </div>
       </div>
     );
@@ -730,7 +841,7 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 border-t border-slate-800 space-y-2">
           <button
             type="button"
             onClick={() => setShowAuthModal(true)}
@@ -744,6 +855,14 @@ export default function App() {
               <div className="text-[11px] text-slate-400 truncate">{currentUser?.perusahaan}</div>
             </div>
             <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 bg-red-950/40 hover:bg-red-900/50 border border-red-800/40 rounded-lg transition-colors cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Kunci / Keluar</span>
           </button>
         </div>
       </aside>
@@ -785,6 +904,27 @@ export default function App() {
                 );
               })}
             </nav>
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShowAuthModal(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-left rounded-lg bg-slate-800/80 text-slate-200"
+              >
+                <User className="w-4 h-4 text-slate-400 shrink-0" />
+                <span className="truncate font-semibold">{currentUser?.nama}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 bg-red-950/40 border border-red-800/40 rounded-lg"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Kunci / Keluar</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -827,6 +967,15 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-orange-600 rounded-lg hover:bg-orange-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>Ajukan Pencairan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              title="Kunci sesi dan keluar"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-red-50 hover:text-red-700 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
             </button>
           </div>
         </header>
@@ -979,13 +1128,9 @@ export default function App() {
 
       {showAuthModal && (
         <AuthModal
-          users={db.users}
           currentUser={currentUser}
-          onLogin={(u) => {
-            setCurrentUser(u);
-            if (u.vendorId) setSelectedVendorId(u.vendorId);
-            notify(`Masuk sebagai ${u.nama} (${u.perusahaan})`, 'success');
-          }}
+          onLoginSuccess={handleLoginSuccess}
+          onLogout={() => void handleLogout()}
           onClose={() => setShowAuthModal(false)}
         />
       )}

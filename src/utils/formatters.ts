@@ -378,9 +378,10 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
   const headers = data[0];
 
   var idColIdx = findColumnIndex(headers, ["id_unit", "idunit", "id"]);
-  var progressColIdx = findColumnIndex(headers, ["progres_persen", "progres", "progress"]);
-  var dateColIdx = findColumnIndex(headers, ["tanggal_update", "tgl_update", "tanggal"]);
-  var folderColIdx = findColumnIndex(headers, ["folder_google_drive", "folder_drive", "folder", "drivedir"]);
+  var bnbaColIdx = findColumnIndex(headers, ["no_bnba", "nobnba", "bnba", "no"]);
+  var progressColIdx = findColumnIndex(headers, ["progres_persen", "progres", "progress", "progrespersen"]);
+  var dateColIdx = findColumnIndex(headers, ["tanggal_update", "tgl_update", "tanggal", "tanggalupdate"]);
+  var folderColIdx = findColumnIndex(headers, ["folder_google_drive", "folder_drive", "folder", "drivedir", "foldergoogledrive"]);
   var photoColIdx = findColumnIndex(headers, getSlotHeaderAliases(slotKey));
 
   if (idColIdx === -1) return ss.getUrl();
@@ -412,10 +413,18 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
   }
 
   var found = false;
+  var targetId = String(unitId || "").trim().toLowerCase();
+  var numericTarget = parseInt(targetId.replace(/\\D/g, ""), 10);
+
   for (let i = 1; i < data.length; i++) {
     var rowId = String(data[i][idColIdx] || "").trim().toLowerCase();
-    var targetId = String(unitId || "").trim().toLowerCase();
-    if (rowId === targetId || rowId === "#" + targetId || rowId === targetId.replace("unit-", "")) {
+    var rowBnba = bnbaColIdx !== -1 ? parseInt(String(data[i][bnbaColIdx] || "").replace(/\\D/g, ""), 10) : NaN;
+
+    var matchId = rowId && (rowId === targetId || rowId === "#" + targetId || rowId === targetId.replace("unit-", "") || rowId.replace(/[^a-z0-9]/g, "") === targetId.replace(/[^a-z0-9]/g, ""));
+    var matchBnba = !isNaN(numericTarget) && !isNaN(rowBnba) && rowBnba === numericTarget;
+    var matchRowIndex = (i === numericTarget) || (i === numericTarget - 1);
+
+    if (matchId || matchBnba || matchRowIndex) {
       const rowNum = i + 1;
       if (photoColIdx !== -1) {
         sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
@@ -434,15 +443,12 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
     }
   }
 
-  if (!found && data.length > 1) {
-    var numericBnba = parseInt(String(unitId).replace(/\\D/g, ""), 10);
-    if (!isNaN(numericBnba) && numericBnba > 0 && numericBnba < data.length) {
-      var rowNum = numericBnba + 1;
-      if (photoColIdx !== -1) sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
-      if (progressColIdx !== -1 && progressPercent !== undefined) sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
-      if (dateColIdx !== -1) sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "Asia/Makassar", "yyyy-MM-dd HH:mm:ss"));
-      if (folderColIdx !== -1 && folderUrl) sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
-    }
+  if (!found && !isNaN(numericTarget) && numericTarget > 0 && numericTarget < data.length) {
+    var rowNum = numericTarget + 1;
+    if (photoColIdx !== -1) sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
+    if (progressColIdx !== -1 && progressPercent !== undefined) sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
+    if (dateColIdx !== -1) sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "Asia/Makassar", "yyyy-MM-dd HH:mm:ss"));
+    if (folderColIdx !== -1 && folderUrl) sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
   }
 
   return ss.getUrl();

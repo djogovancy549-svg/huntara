@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
-  Camera,
   CheckCircle2,
   CreditCard,
   FileSpreadsheet,
@@ -10,6 +9,7 @@ import {
   Menu,
   Printer,
   RefreshCw,
+  ShieldCheck,
   User,
   X,
 } from 'lucide-react';
@@ -23,6 +23,8 @@ import {
   GoogleSheetRow,
   PrintConfig,
   RabItem,
+  SecurityConfig,
+  SecurityEventItem,
   Unit,
   UserAccount,
   Vendor,
@@ -39,7 +41,7 @@ import { GoogleSheetsView } from './components/GoogleSheetsView';
 import { BatchesView } from './components/BatchesView';
 import { PrintCenterView } from './components/PrintCenterView';
 import { VendorsView } from './components/VendorsView';
-import { ToolsView } from './components/ToolsView';
+import { SecurityCenterView } from './components/SecurityCenterView';
 import { QuickPhotoModal } from './components/QuickPhotoModal';
 import { UnitModal } from './components/UnitModal';
 import { AuthModal } from './components/AuthModal';
@@ -77,6 +79,41 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
+  const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(() => {
+    try {
+      const saved = localStorage.getItem('sim_huntara_security_cfg_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<SecurityConfig>;
+        return {
+          blockRightClick: parsed.blockRightClick ?? true,
+          blockDevShortcuts: parsed.blockDevShortcuts ?? true,
+          protectImageDrag: parsed.protectImageDrag ?? true,
+          maskSensitiveNik: parsed.maskSensitiveNik ?? true,
+        };
+      }
+    } catch {
+      // Ignore storage access failure
+    }
+    return {
+      blockRightClick: true,
+      blockDevShortcuts: true,
+      protectImageDrag: true,
+      maskSensitiveNik: true,
+    };
+  });
+  const [blockedAttempts, setBlockedAttempts] = useState(0);
+  const [securityEvents, setSecurityEvents] = useState<SecurityEventItem[]>(() => [
+    {
+      id: `sec-init-${Date.now()}`,
+      timestamp: new Date().toLocaleTimeString('id-ID'),
+      source: 'CLIENT',
+      type: 'POLICY_UPDATE',
+      severity: 'INFO',
+      message: 'Proteksi klik kanan global, pengaman shortcut, dan firewall API aktif otomatis.',
+    },
+  ]);
+  const lastBlockToastRef = useRef<number>(0);
+
   const [printConfig, setPrintConfig] = useState<PrintConfig>({
     mode: 'DESA',
     batchId: '',
@@ -103,6 +140,102 @@ export default function App() {
       setToast((prev) => (prev?.id === id ? null : prev));
     }, 4500);
   }, []);
+
+  const logSecurityEvent = useCallback(
+    (event: Omit<SecurityEventItem, 'id' | 'timestamp'>) => {
+      const item: SecurityEventItem = {
+        ...event,
+        id: `sec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toLocaleTimeString('id-ID'),
+      };
+      setSecurityEvents((prev) => [item, ...prev].slice(0, 60));
+    },
+    []
+  );
+
+  const updateSecurityConfig = useCallback(
+    (partial: Partial<SecurityConfig>) => {
+      setSecurityConfig((prev) => {
+        const next = { ...prev, ...partial };
+        try {
+          localStorage.setItem('sim_huntara_security_cfg_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+      logSecurityEvent({
+        source: 'CLIENT',
+        type: 'POLICY_UPDATE',
+        severity: 'INFO',
+        message: 'Kebijakan proteksi browser diperbarui oleh pengguna.',
+      });
+    },
+    [logSecurityEvent]
+  );
+
+  useEffect(() => {
+    const handleContextMenu = (e: MouseEvent) => {
+      if (!securityConfig.blockRightClick) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setBlockedAttempts((c) => c + 1);
+      logSecurityEvent({
+        source: 'CLIENT',
+        type: 'CONTEXT_MENU_BLOCKED',
+        severity: 'WARNING',
+        message: 'Percobaan klik kanan (context menu) diblokir oleh kebijakan keamanan.',
+      });
+      const now = Date.now();
+      if (now - lastBlockToastRef.current > 2200) {
+        lastBlockToastRef.current = now;
+        notify('Klik kanan dinonaktifkan oleh Kebijakan Keamanan Siber SIM-HUNTARA.', 'info');
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!securityConfig.blockDevShortcuts) return;
+      const key = e.key.toUpperCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+      const isF12 = e.key === 'F12';
+      const isViewSource = ctrlOrMeta && key === 'U';
+      const isDevTools = ctrlOrMeta && e.shiftKey && ['I', 'J', 'C'].includes(key);
+
+      if (isF12 || isViewSource || isDevTools) {
+        e.preventDefault();
+        e.stopPropagation();
+        setBlockedAttempts((c) => c + 1);
+        logSecurityEvent({
+          source: 'CLIENT',
+          type: 'SHORTCUT_BLOCKED',
+          severity: 'WARNING',
+          message: `Shortcut inspeksi (${isF12 ? 'F12' : ctrlOrMeta && key === 'U' ? 'Ctrl+U' : `Ctrl+Shift+${key}`}) diblokir.`,
+        });
+        const now = Date.now();
+        if (now - lastBlockToastRef.current > 2200) {
+          lastBlockToastRef.current = now;
+          notify('Shortcut inspeksi halaman dinonaktifkan oleh kebijakan keamanan.', 'info');
+        }
+      }
+    };
+
+    const handleDragStart = (e: DragEvent) => {
+      if (!securityConfig.protectImageDrag) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'IMG') {
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('contextmenu', handleContextMenu, { capture: true });
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    window.addEventListener('dragstart', handleDragStart, { capture: true });
+    return () => {
+      window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      window.removeEventListener('dragstart', handleDragStart, { capture: true });
+    };
+  }, [securityConfig, logSecurityEvent, notify]);
 
   useEffect(() => {
     let mounted = true;
@@ -459,96 +592,6 @@ export default function App() {
     await persistState({ ...db, settings: nextSettings }, 'Pengaturan Google Drive & Sheets disimpan.');
   };
 
-  const handleExportJson = () => {
-    if (!db) return;
-    const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `BACKUP_SIM_HUNTARA_NTT_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    notify('Backup JSON berhasil diunduh.', 'success');
-  };
-
-  const handleExportCsv = () => {
-    if (!db) return;
-    const headers = [
-      'ID_UNIT',
-      'NO_BNBA',
-      'NAMA_PENERIMA',
-      'NIK',
-      'NO_KK',
-      'RT',
-      'DESA',
-      'KECAMATAN',
-      'KABUPATEN',
-      'VENDOR_PELAKSANA',
-      'PROGRES_PERSEN',
-      'STATUS_TAGIHAN',
-      ...DOC_SLOTS.map((s) => s.sheetHeader),
-      'PERUBAHAN_DENAH',
-      'KETERANGAN_DENAH',
-      'TANGGAL_UPDATE',
-      'FOLDER_GOOGLE_DRIVE',
-    ];
-
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = scopedUnits.map((u) => {
-      const vName = db.vendors.find((v) => v.id === u.vendorId)?.nama || u.vendorId;
-      return [
-        u.id,
-        u.noBnba,
-        u.nama,
-        u.nik,
-        u.noKk,
-        u.rt,
-        u.desa,
-        u.kecamatan,
-        u.kabupaten,
-        vName,
-        `${u.progres}%`,
-        u.statusTagihan,
-        ...DOC_SLOTS.map((s) => (String(u[s.key] || '').startsWith('data:') ? 'Foto Lokal' : u[s.key] || '')),
-        u.perubahanDenah ? 'YA' : 'TIDAK',
-        u.keteranganDenah || '',
-        u.tanggalUpdateSheet || new Date().toISOString().slice(0, 10),
-        u.folderDriveUrl || '',
-      ]
-        .map(esc)
-        .join(',');
-    });
-
-    const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `DATABASE_SIM_HUNTARA_NTT_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    notify('File CSV format Google Spreadsheet berhasil diekspor.', 'success');
-  };
-
-  const handleImportJsonPackage = async (file: File) => {
-    if (!db) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const incomingUnits: Unit[] = Array.isArray(parsed.units) ? parsed.units : [];
-      if (incomingUnits.length === 0) {
-        notify('File JSON tidak memuat array units yang valid.', 'error');
-        return;
-      }
-      const map = new Map(db.units.map((u) => [u.id, u]));
-      for (const u of incomingUnits) {
-        if (u.id) map.set(u.id, { ...map.get(u.id), ...u });
-      }
-      await persistState(
-        { ...db, units: Array.from(map.values()) },
-        `Berhasil menggabungkan ${incomingUnits.length} unit dari paket JSON.`
-      );
-    } catch {
-      notify('Gagal membaca file paket JSON.', 'error');
-    }
-  };
-
   const handleBulkImportLines = async (vendorId: string, text: string) => {
     if (!db) return;
     const lines = text
@@ -594,7 +637,7 @@ export default function App() {
     { id: 'batches', label: 'Pencairan Batch', icon: CreditCard },
     { id: 'print', label: 'Pusat Cetak PDF', icon: Printer },
     { id: 'vendors', label: 'Profil Vendor', icon: Building2 },
-    { id: 'tools', label: 'Studio Foto & Backup', icon: Camera },
+    { id: 'security', label: 'Cyber Security & AI', icon: ShieldCheck },
   ];
 
   const pageMeta: Record<ActiveTab, { title: string; breadcrumb: string }> = {
@@ -604,7 +647,7 @@ export default function App() {
     batches: { title: 'Pengajuan Pencairan Dana Termin', breadcrumb: 'SIM-HUNTARA NTT / Pencairan Batch' },
     print: { title: 'Pusat Dokumen & Cetak Resmi A4', breadcrumb: 'SIM-HUNTARA NTT / Pusat Cetak' },
     vendors: { title: 'Profil Kontraktor & Master RAB', breadcrumb: 'SIM-HUNTARA NTT / Profil Vendor' },
-    tools: { title: 'Studio Auto-Watermark BNPB & Backup', breadcrumb: 'SIM-HUNTARA NTT / Studio & Backup' },
+    security: { title: 'Pusat Cyber Security & Analisis Keamanan AI', breadcrumb: 'SIM-HUNTARA NTT / Cyber Security' },
   };
 
   if (loading) {
@@ -816,6 +859,7 @@ export default function App() {
               selectedVendorId={selectedVendorId}
               initialFilterKecamatan={unitsInitKec}
               initialFilterDesa={unitsInitDesa}
+              maskSensitiveNik={securityConfig.maskSensitiveNik}
               onOpenQuickPhoto={(id) => setQuickPhotoUnitId(id)}
               onOpenEditUnit={(u) => setEditingUnit({ open: true, unit: u })}
               onQuickSetProgress={handleQuickSetProgress}
@@ -829,7 +873,7 @@ export default function App() {
                 }));
                 setActiveTab('print');
               }}
-              onOpenBulkImport={() => setActiveTab('tools')}
+              onBulkImportLines={handleBulkImportLines}
             />
           )}
 
@@ -893,28 +937,17 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'tools' && (
-            <ToolsView
+          {activeTab === 'security' && (
+            <SecurityCenterView
               units={scopedUnits}
               vendors={db.vendors}
-              selectedVendorId={selectedVendorId}
-              onSaveWatermarkedToUnit={async (unit, slotKey, dataUrl) => {
-                const updated: Unit = {
-                  ...unit,
-                  [slotKey]: dataUrl,
-                  progres: slotKey.startsWith('foto100')
-                    ? 100
-                    : slotKey.startsWith('foto50') && unit.progres < 50
-                      ? 50
-                      : unit.progres,
-                };
-                await handleUpdateUnit(updated, `Foto watermark disimpan ke ${slotKey}`);
-                await handleUploadSlotToGoogleSheet(updated, slotKey, dataUrl);
-              }}
-              onExportJson={handleExportJson}
-              onExportCsv={handleExportCsv}
-              onImportJsonPackage={handleImportJsonPackage}
-              onBulkImportLines={handleBulkImportLines}
+              batches={scopedBatches}
+              securityConfig={securityConfig}
+              blockedAttempts={blockedAttempts}
+              securityEvents={securityEvents}
+              onUpdateSecurityConfig={updateSecurityConfig}
+              onClearSecurityEvents={() => setSecurityEvents([])}
+              onLogSecurityEvent={logSecurityEvent}
               onNotify={notify}
             />
           )}

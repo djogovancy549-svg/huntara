@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
 import {
   Camera,
+  Check,
   CloudUpload,
   Copy,
   ExternalLink,
+  FolderOpen,
+  Image as ImageIcon,
+  LocateFixed,
+  Maximize2,
   RefreshCw,
+  Stamp,
   Trash2,
   Upload,
   X,
@@ -20,6 +26,9 @@ interface QuickPhotoModalProps {
   onNotify: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2';
+
 export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
   unit,
   onClose,
@@ -32,8 +41,13 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [gpsText, setGpsText] = useState(unit.koordinatGps || '');
   const [syncingAll, setSyncingAll] = useState(false);
+  const [previewSlot, setPreviewSlot] = useState<{ label: string; url: string } | null>(null);
+  const [brokenSlots, setBrokenSlots] = useState<Record<string, boolean>>({});
 
   const stageSlots = DOC_SLOTS.filter((s) => s.stage === activeStage);
+
+  const countStagePhotos = (stage: '0%' | '50%' | '100%') =>
+    DOC_SLOTS.filter((s) => s.stage === stage && Boolean(unit[s.key])).length;
 
   const handleCaptureGps = async () => {
     try {
@@ -59,7 +73,12 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
 
       const slotMeta = DOC_SLOTS.find((s) => s.key === slotKey);
       const finalDataUrl = useWatermark
-        ? await applyBnpbWatermark(rawUrl, { ...unit, koordinatGps: gpsText }, slotMeta?.label || slotKey, gpsText)
+        ? await applyBnpbWatermark(
+            rawUrl,
+            { ...unit, koordinatGps: gpsText },
+            slotMeta?.label || slotKey,
+            gpsText
+          )
         : rawUrl;
 
       let nextProgres = Number(unit.progres) || 0;
@@ -73,8 +92,9 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
         progres: nextProgres,
       };
 
+      setBrokenSlots((prev) => ({ ...prev, [slotKey]: false }));
       await onUpdateUnit(updated, `Foto ${slotMeta?.label || slotKey} disimpan`);
-      onNotify(`Foto ${slotMeta?.label || slotKey} berhasil dipasang. Mengunggah ke Google Drive & Sheet...`, 'info');
+      onNotify(`Foto ${slotMeta?.label || slotKey} disimpan. Mengunggah ke Google Drive & Sheet...`, 'info');
 
       await onUploadSlotToGoogleSheet(updated, slotKey, finalDataUrl);
     } catch (err) {
@@ -115,7 +135,7 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
     });
 
     if (localSlots.length === 0) {
-      onNotify('Tidak ada foto lokal baru (Base64) yang perlu dikirim ke Google Drive.', 'info');
+      onNotify('Tidak ada foto lokal baru yang perlu dikirim ke Google Drive.', 'info');
       return;
     }
 
@@ -139,156 +159,220 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
     }
   };
 
+  const localPendingCount = DOC_SLOTS.filter((s) => {
+    const val = unit[s.key];
+    return typeof val === 'string' && val.startsWith('data:image/');
+  }).length;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        {/* Header Ringkas */}
+        <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-6 py-4">
           <div className="min-w-0">
-            <h3 className="text-base font-bold text-slate-900 truncate">
-              Dokumentasi Foto &amp; Google Drive Sync — #{unit.noBnba} {unit.nama}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Desa {unit.desa}, Kec. {unit.kecamatan} · ID: <span className="font-mono">{unit.id}</span> · Progres:{' '}
-              <strong className="text-slate-900">{unit.progres}%</strong>
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono text-sm font-semibold tabular-nums text-orange-600">
+                #{unit.noBnba}
+              </span>
+              <h3 className="truncate text-base font-semibold text-slate-900">{unit.nama}</h3>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-slate-500">
+              Desa {unit.desa} · Kec. {unit.kecamatan} · Progres{' '}
+              <span className="font-semibold tabular-nums text-slate-800">{unit.progres}%</span>
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {unit.folderDriveUrl && (
+              <a
+                href={unit.folderDriveUrl}
+                target="_blank"
+                rel="noreferrer"
+                title="Buka Folder Google Drive Unit Ini"
+                className={`inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 whitespace-nowrap ${FOCUS_RING}`}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Folder Drive</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup jendela foto"
+              className={`rounded-md p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800 cursor-pointer ${FOCUS_RING}`}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Controls Strip */}
-        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-            {(['0%', '50%', '100%'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setActiveStage(st)}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeStage === st
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tahap {st}
-              </button>
-            ))}
+        {/* Toolbar Tahapan & GPS */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-6 py-3">
+          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-200/70 p-1">
+            {(['0%', '50%', '100%'] as const).map((st) => {
+              const count = countStagePhotos(st);
+              const active = activeStage === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setActiveStage(st)}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 ${
+                    active ? 'bg-white font-semibold text-slate-900 shadow-xs' : 'font-medium text-slate-600 hover:text-slate-900'
+                  } ${FOCUS_RING}`}
+                >
+                  <span>Tahap {st}</span>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      count === 4 ? 'text-emerald-600' : active ? 'text-slate-500' : 'text-slate-400'
+                    }`}
+                  >
+                    {count}/4
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center overflow-hidden rounded-md border border-slate-200 bg-white">
               <input
                 type="text"
                 value={gpsText}
                 onChange={(e) => setGpsText(e.target.value)}
                 placeholder="Koordinat GPS"
-                className="px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-md w-44"
+                aria-label="Koordinat GPS"
+                className="w-36 px-2.5 py-1.5 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleCaptureGps}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                title="Ambil koordinat GPS otomatis dari perangkat"
+                className={`inline-flex cursor-pointer items-center gap-1 border-l border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap ${FOCUS_RING}`}
               >
-                Ambil GPS
+                <LocateFixed className="h-3.5 w-3.5 text-slate-500" />
+                <span>GPS</span>
               </button>
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={useWatermark}
-                onChange={(e) => setUseWatermark(e.target.checked)}
-                className="rounded border-slate-300 text-orange-600 focus:ring-orange-500"
-              />
-              <span>Auto-Watermark BNPB</span>
-            </label>
+            <button
+              type="button"
+              onClick={() => setUseWatermark((v) => !v)}
+              aria-pressed={useWatermark}
+              title="Aktifkan/nonaktifkan stempel tanggal & koordinat BNPB otomatis pada foto"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                useWatermark
+                  ? 'border-orange-200 bg-orange-50 text-orange-800'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              } ${FOCUS_RING}`}
+            >
+              <Stamp className="h-3.5 w-3.5" />
+              <span>Watermark</span>
+              {useWatermark && <Check className="h-3 w-3" />}
+            </button>
           </div>
         </div>
 
-        {/* Body: 4 Angle Cards for Active Stage */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
-          {unit.folderDriveUrl && (
-            <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between gap-3">
-              <div className="text-xs text-emerald-900">
-                Foto unit ini terhubung ke folder Google Drive <strong>DOKUMENTASI_SIM_HUNTARA_BNPB_NTT</strong>.
-              </div>
-              <a
-                href={unit.folderDriveUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 rounded-md hover:bg-emerald-100 whitespace-nowrap shrink-0"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Buka Folder Drive</span>
-              </a>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Grid 2x2 Bersih Tanpa Nested Card Berlebihan */}
+        <div className="flex-1 overflow-y-auto p-6">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {stageSlots.map((slot) => {
               const currentUrl = unit[slot.key];
               const isUploading = uploadingSlot === slot.key;
+              const isBroken = Boolean(brokenSlots[slot.key]);
+
               return (
                 <div
                   key={slot.key}
-                  className="border border-slate-200 rounded-xl overflow-hidden bg-white flex flex-col"
+                  className="group overflow-hidden rounded-lg border border-slate-200 bg-white"
                 >
-                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">{slot.angle}</div>
-                      <div className="text-[11px] font-mono text-slate-500">{slot.sheetHeader}</div>
-                    </div>
-                    {currentUrl && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSlot(slot.key)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
-                        title="Hapus foto ini"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="p-3 flex-1 flex flex-col gap-3">
-                    <div className="aspect-video bg-slate-100 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center relative">
-                      {currentUrl ? (
+                  {/* Image Canvas */}
+                  <div className="relative aspect-video bg-slate-100">
+                    {currentUrl && !isBroken ? (
+                      <>
                         <img
                           src={currentUrl}
                           alt={`${slot.label} ${unit.nama}`}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          onError={() => setBrokenSlots((prev) => ({ ...prev, [slot.key]: true }))}
+                          onClick={() => setPreviewSlot({ label: `${slot.angle} (${activeStage})`, url: currentUrl })}
+                          className="h-full w-full cursor-zoom-in object-cover"
                         />
-                      ) : (
-                        <div className="text-center p-4">
-                          <Camera className="w-7 h-7 text-slate-300 mx-auto mb-1.5" />
-                          <div className="text-xs text-slate-400">Belum ada foto {slot.label}</div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewSlot({ label: `${slot.angle} (${activeStage})`, url: currentUrl })}
+                          title="Perbesar foto"
+                          aria-label={`Perbesar foto ${slot.angle}`}
+                          className={`absolute right-2.5 top-2.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md bg-slate-900/65 text-white opacity-90 transition-opacity hover:bg-slate-900 group-hover:opacity-100 ${FOCUS_RING}`}
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+                        <ImageIcon className="h-7 w-7 text-slate-300" aria-hidden="true" />
+                        <div className="text-xs text-slate-500">
+                          {isBroken ? 'Foto tidak dapat dimuat' : `Belum ada foto ${slot.angle.toLowerCase()}`}
                         </div>
-                      )}
-                      {isUploading && (
-                        <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center text-white text-xs font-medium gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Memproses &amp; Upload ke Drive...</span>
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap">
+                            <Camera className="h-3.5 w-3.5" />
+                            <span>Kamera</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => {
+                                handleFileChange(slot.key, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>Pilih File</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                handleFileChange(slot.key, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
                         </div>
-                      )}
+                      </div>
+                    )}
+
+                    {isUploading && (
+                      <div className="absolute inset-0 flex items-center justify-center gap-2 bg-slate-900/65 text-xs font-medium text-white">
+                        <RefreshCw className="h-4 w-4 animate-spin" />
+                        <span>Mengunggah ke Google Drive...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean Compact Bar Below Photo */}
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-200 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-slate-900">{slot.angle}</div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer">
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>Kamera HP</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <label
+                        title="Ambil ulang lewat Kamera HP"
+                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Camera className="h-4 w-4" />
                         <input
                           type="file"
                           accept="image/*"
@@ -301,9 +385,11 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
                         />
                       </label>
 
-                      <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Pilih File</span>
+                      <label
+                        title="Ganti dengan File Foto"
+                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Upload className="h-4 w-4" />
                         <input
                           type="file"
                           accept="image/*"
@@ -314,6 +400,18 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
                           }}
                         />
                       </label>
+
+                      {currentUrl && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSlot(slot.key)}
+                          title="Hapus foto slot ini"
+                          aria-label={`Hapus foto ${slot.angle}`}
+                          className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 ${FOCUS_RING}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -322,37 +420,75 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
           </div>
         </div>
 
-        {/* Footer Actions */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        {/* Footer Ringkas */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-6 py-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleReplicateStage}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap ${FOCUS_RING}`}
             >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Lengkapi Sudut Kosong ({activeStage})</span>
+              <Copy className="h-3.5 w-3.5" />
+              <span>Lengkapi Sudut Kosong</span>
             </button>
+
             <button
               type="button"
               onClick={handleSyncAllLocalPhotos}
               disabled={syncingAll}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap ${FOCUS_RING}`}
             >
-              <CloudUpload className="w-3.5 h-3.5" />
-              <span>{syncingAll ? 'Mengirim...' : 'Kirim Foto Lokal ke Google Drive'}</span>
+              <CloudUpload className="h-3.5 w-3.5" />
+              <span>
+                {syncingAll
+                  ? 'Mengunggah...'
+                  : localPendingCount > 0
+                    ? `Kirim ke Drive (${localPendingCount})`
+                    : 'Sinkron ke Drive'}
+              </span>
             </button>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-white bg-orange-600 rounded-lg hover:bg-orange-700 cursor-pointer"
+            className={`cursor-pointer rounded-md bg-orange-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-orange-700 whitespace-nowrap ${FOCUS_RING}`}
           >
-            Selesai &amp; Tutup
+            Selesai
           </button>
         </div>
       </div>
+
+      {/* Lightbox Preview Foto */}
+      {previewSlot && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPreviewSlot(null);
+          }}
+        >
+          <div className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-lg bg-slate-900" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white">
+              <span>{previewSlot.label}</span>
+              <button
+                type="button"
+                onClick={() => setPreviewSlot(null)}
+                aria-label="Tutup pratinjau"
+                className="rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={previewSlot.url}
+              alt={previewSlot.label}
+              referrerPolicy="no-referrer"
+              className="max-h-[80vh] w-auto object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

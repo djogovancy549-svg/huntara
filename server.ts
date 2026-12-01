@@ -5,6 +5,11 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  buildSecurityAuditReport,
+  DEFAULT_SECURITY_HEADERS,
+  runLocalSecurityAnalysis,
+} from './src/utils/securityAnalyzer';
 
 dotenv.config();
 
@@ -119,8 +124,47 @@ function resolveWebhookUrl(providedUrl?: unknown): string | null {
   return null;
 }
 
+const ACTIVE_SECURITY_HEADERS = DEFAULT_SECURITY_HEADERS;
+
+const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function rateLimitApi(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const now = Date.now();
+  const windowMs = 60_000;
+  const maxRequests = 120;
+  const existing = apiRateBuckets.get(ip);
+
+  if (!existing || now > existing.resetAt) {
+    apiRateBuckets.set(ip, { count: 1, resetAt: now + windowMs });
+    next();
+    return;
+  }
+
+  existing.count += 1;
+  if (existing.count > maxRequests) {
+    res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak permintaan API dalam satu menit. Silakan tunggu beberapa detik.',
+    });
+    return;
+  }
+  next();
+}
+
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    next();
+  });
+
+  app.use('/api', rateLimitApi);
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -177,9 +221,14 @@ async function startServer() {
       if (ext === 'svg+xml') ext = 'svg';
       const safeExt = ['jpg', 'png', 'webp', 'svg'].includes(ext) ? ext : 'jpg';
       const base64Data = match[2];
-      const safePrefix = String(prefix).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+      const safePrefix = String(prefix).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40) || 'img';
       const filename = `${safePrefix}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.${safeExt}`;
-      const filePath = path.join(UPLOADS_DIR, filename);
+      const baseUploadsDir = path.resolve(UPLOADS_DIR);
+      const filePath = path.resolve(baseUploadsDir, filename);
+      if (!filePath.startsWith(baseUploadsDir + path.sep)) {
+        res.status(400).json({ ok: false, error: 'Jalur penyimpanan file tidak valid.' });
+        return;
+      }
       fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
       res.json({ ok: true, url: `/uploads/${filename}` });
     } catch (err) {
@@ -371,6 +420,55 @@ async function startServer() {
       res.status(502).json({
         status: 'error',
         message: `Gagal sinkronisasi unit ke Google Sheets: ${err instanceof Error ? err.message : 'Network error'}`,
+      });
+    }
+  });
+
+  // API: Cyber Security Audit — Inspect server posture & database hygiene
+  app.get('/api/security/audit', (_req, res) => {
+    try {
+      const db = readDb();
+      const uploadCount = fs.existsSync(UPLOADS_DIR) ? fs.readdirSync(UPLOADS_DIR).length : 0;
+      const report = buildSecurityAuditReport({
+        units: Array.isArray(db.units) ? db.units : [],
+        vendors: Array.isArray(db.vendors) ? db.vendors : [],
+        batches: Array.isArray(db.batches) ? db.batches : [],
+        webhookUrl: db.settings?.webhookUrl,
+        activeHeaders: ACTIVE_SECURITY_HEADERS,
+        rateLimitRule: '120 permintaan / menit per IP pada seluruh rute /api/*',
+        uploadCount,
+      });
+      res.json(report);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal menjalankan audit keamanan server',
+      });
+    }
+  });
+
+  // API: Local Smart Security Analysis (Zero External API Key Needed)
+  app.post('/api/security/ai-analyze', (req, res) => {
+    try {
+      const { focusPrompt, clientTelemetry } = req.body || {};
+      const focus =
+        typeof focusPrompt === 'string' && focusPrompt.trim()
+          ? focusPrompt.trim().slice(0, 600)
+          : '';
+      const db = readDb();
+      const result = runLocalSecurityAnalysis({
+        focusPrompt: focus,
+        units: Array.isArray(db.units) ? db.units : [],
+        vendors: Array.isArray(db.vendors) ? db.vendors : [],
+        batches: Array.isArray(db.batches) ? db.batches : [],
+        webhookUrl: db.settings?.webhookUrl,
+        clientTelemetry: clientTelemetry || {},
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal menjalankan analisis keamanan sistem',
       });
     }
   });

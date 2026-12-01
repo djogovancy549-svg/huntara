@@ -1,5 +1,6 @@
 import seedDatabase from '../data/seedDatabase.json';
 import { DatabaseState, GoogleSheetRow } from '../types/huntara';
+import { buildSecurityAuditReport, runLocalSecurityAnalysis } from '../utils/securityAnalyzer';
 
 const LOCAL_DB_STORAGE_KEY = 'sim_huntara_db_v1';
 
@@ -279,5 +280,49 @@ export const api = {
       });
       return { status: 'success', message: 'Unit terkirim ke Google Apps Script.' };
     }
+  },
+
+  async runSecurityAudit() {
+    try {
+      const res = await tryJsonFetch<import('../types/huntara').ServerAuditReport>('/api/security/audit');
+      if (res) return res;
+    } catch {
+      // Static host fallback
+    }
+    const localDb = readLocalDb();
+    return buildSecurityAuditReport({
+      units: localDb.units,
+      vendors: localDb.vendors,
+      batches: localDb.batches,
+      webhookUrl: localDb.settings.webhookUrl,
+    });
+  },
+
+  async analyzeSecurityWithAi(payload: {
+    focusPrompt: string;
+    clientTelemetry: import('../types/huntara').SecurityConfig & { blockedAttempts: number };
+  }) {
+    try {
+      const res = await tryJsonFetch<import('../types/huntara').AiSecurityAnalysisResult>(
+        '/api/security/ai-analyze',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (res) return res;
+    } catch {
+      // Static host fallback
+    }
+    const localDb = readLocalDb();
+    return runLocalSecurityAnalysis({
+      focusPrompt: payload.focusPrompt,
+      units: localDb.units,
+      vendors: localDb.vendors,
+      batches: localDb.batches,
+      webhookUrl: localDb.settings.webhookUrl,
+      clientTelemetry: payload.clientTelemetry,
+    });
   },
 };

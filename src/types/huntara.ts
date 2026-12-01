@@ -240,7 +240,78 @@ export type ActiveTab =
   | 'batches'
   | 'print'
   | 'vendors'
-  | 'tools';
+  | 'security';
+
+export interface SecurityConfig {
+  blockRightClick: boolean;
+  blockDevShortcuts: boolean;
+  protectImageDrag: boolean;
+  maskSensitiveNik: boolean;
+}
+
+export interface SecurityEventItem {
+  id: string;
+  timestamp: string;
+  source: 'CLIENT' | 'SERVER' | 'AI';
+  type:
+    | 'CONTEXT_MENU_BLOCKED'
+    | 'SHORTCUT_BLOCKED'
+    | 'AUDIT_SCAN'
+    | 'AI_ANALYSIS'
+    | 'RATE_LIMIT'
+    | 'POLICY_UPDATE';
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  message: string;
+}
+
+export interface SecurityAuditCheck {
+  id: string;
+  category: 'INFRASTRUKTUR' | 'API_JARINGAN' | 'DATA_BNBA' | 'KEUANGAN' | 'PRIVASI';
+  title: string;
+  status: 'AMAN' | 'PERINGATAN' | 'RISIKO';
+  detail: string;
+}
+
+export interface ServerAuditReport {
+  ok: boolean;
+  scannedAt: string;
+  score: number;
+  geminiConfigured: boolean;
+  activeHeaders: string[];
+  rateLimitRule: string;
+  uploadCount: number;
+  checks: SecurityAuditCheck[];
+  dataMetrics: {
+    totalUnits: number;
+    activeUnits: number;
+    duplicateNikCount: number;
+    missingNikCount: number;
+    completedWithoutPhotoCount: number;
+    vendorsMissingBankCount: number;
+    totalBatches: number;
+    webhookValidHttps: boolean;
+  };
+}
+
+export interface AiSecurityFinding {
+  judul: string;
+  tingkat: 'RENDAH' | 'SEDANG' | 'TINGGI' | 'KRITIS';
+  kategori: string;
+  deskripsi: string;
+  mitigasi: string;
+}
+
+export interface AiSecurityAnalysisResult {
+  ok: boolean;
+  analyzedAt: string;
+  model: string;
+  tingkatRisiko: 'RENDAH' | 'SEDANG' | 'TINGGI' | 'KRITIS';
+  skorKeamanan: number;
+  ringkasanEksekutif: string;
+  temuanUtama: AiSecurityFinding[];
+  rekomendasiPrioritas: string[];
+  catatanPrivasiData: string;
+}
 
 export type PrintDocType =
   | 'FULL_PACKAGE'

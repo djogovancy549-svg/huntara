@@ -243,11 +243,25 @@ function getTargetRootFolder(overrideFolderId) {
   return getOrCreateFolder(DriveApp.getRootFolder(), MAIN_FOLDER_NAME);
 }
 
+function findColumnIndex(headers, possibleNames) {
+  for (var i = 0; i < headers.length; i++) {
+    var h = String(headers[i] || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+    for (var j = 0; j < possibleNames.length; j++) {
+      var p = String(possibleNames[j] || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (h === p) return i;
+    }
+  }
+  return -1;
+}
+
 function doGet(e) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
     const data = sheet.getDataRange().getValues();
+    if (data.length === 0) {
+      return ContentService.createTextOutput(JSON.stringify({ status: "success", total: 0, data: [] })).setMimeType(ContentService.MimeType.JSON);
+    }
     const headers = data[0];
     const rows = [];
 
@@ -256,8 +270,8 @@ function doGet(e) {
       const row = {};
       for (let j = 0; j < headers.length; j++) {
         let val = data[i][j];
-        const form = formulas[i] ? formulas[i][j] : '';
-        if (form && typeof form === 'string' && form.startsWith('=')) {
+        const form = formulas[i] ? formulas[i][j] : "";
+        if (form && typeof form === "string" && form.startsWith("=")) {
           const matchLink = form.match(/(https?:\\/\\/[^"';\\s)]+)/i);
           if (matchLink && matchLink[1]) {
             val = matchLink[1];
@@ -359,30 +373,52 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
   const data = sheet.getDataRange().getValues();
+  if (data.length === 0) return ss.getUrl();
+
   const headers = data[0];
 
-  const idColIdx = headers.indexOf("ID_UNIT");
-  const progressColIdx = headers.indexOf("PROGRES_PERSEN");
-  const dateColIdx = headers.indexOf("TANGGAL_UPDATE");
-  const folderColIdx = headers.indexOf("FOLDER_GOOGLE_DRIVE");
-  const photoColIdx = headers.indexOf(mapSlotToHeaderName(slotKey));
+  const idColIdx = findColumnIndex(headers, ["id_unit", "idunit", "id"]);
+  const progressColIdx = findColumnIndex(headers, ["progres_persen", "progres", "progress"]);
+  const dateColIdx = findColumnIndex(headers, ["tanggal_update", "tgl_update", "tanggal"]);
+  const folderColIdx = findColumnIndex(headers, ["folder_google_drive", "folder_drive", "folder"]);
+  const photoColIdx = findColumnIndex(headers, getSlotHeaderAliases(slotKey));
 
   if (idColIdx === -1) return ss.getUrl();
 
+  var found = false;
   for (let i = 1; i < data.length; i++) {
-    if (String(data[i][idColIdx]).trim().toLowerCase() === String(unitId).trim().toLowerCase()) {
+    var rowId = String(data[i][idColIdx] || "").trim().toLowerCase();
+    var targetId = String(unitId || "").trim().toLowerCase();
+    if (rowId === targetId || rowId === "#" + targetId || rowId === targetId.replace("unit-", "")) {
       const rowNum = i + 1;
-      if (photoColIdx !== -1) sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
+      if (photoColIdx !== -1) {
+        sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
+      }
       if (progressColIdx !== -1 && progressPercent !== undefined && progressPercent !== null) {
         sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
       }
       if (dateColIdx !== -1) {
         sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
       }
-      if (folderColIdx !== -1 && folderUrl) sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
+      if (folderColIdx !== -1 && folderUrl) {
+        sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
+      }
+      found = true;
       break;
     }
   }
+
+  if (!found && data.length > 1) {
+    var numericBnba = parseInt(String(unitId).replace(/\\D/g, ""), 10);
+    if (!isNaN(numericBnba) && numericBnba > 0 && numericBnba < data.length) {
+      var rowNum = numericBnba + 1;
+      if (photoColIdx !== -1) sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
+      if (progressColIdx !== -1 && progressPercent !== undefined) sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
+      if (dateColIdx !== -1) sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
+      if (folderColIdx !== -1 && folderUrl) sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
+    }
+  }
+
   return ss.getUrl();
 }
 
@@ -391,17 +427,21 @@ function handleUnitSync(payload) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
   const data = sheet.getDataRange().getValues();
+  if (data.length === 0) return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
+
   const headers = data[0];
 
-  const idColIdx = headers.indexOf("ID_UNIT");
-  const progressColIdx = headers.indexOf("PROGRES_PERSEN");
-  const statusColIdx = headers.indexOf("STATUS_TAGIHAN");
-  const denahColIdx = headers.indexOf("PERUBAHAN_DENAH");
-  const ketDenahColIdx = headers.indexOf("KETERANGAN_DENAH");
-  const dateColIdx = headers.indexOf("TANGGAL_UPDATE");
+  const idColIdx = findColumnIndex(headers, ["id_unit", "idunit", "id"]);
+  const progressColIdx = findColumnIndex(headers, ["progres_persen", "progres", "progress"]);
+  const statusColIdx = findColumnIndex(headers, ["status_tagihan", "statustagihan", "status"]);
+  const denahColIdx = findColumnIndex(headers, ["perubahan_denah", "perubahandenah"]);
+  const ketDenahColIdx = findColumnIndex(headers, ["keterangan_denah", "keterangandenah"]);
+  const dateColIdx = findColumnIndex(headers, ["tanggal_update", "tgl_update", "tanggal"]);
 
   for (let i = 1; i < data.length; i++) {
-    if (String(data[i][idColIdx]).trim().toLowerCase() === String(unitId).trim().toLowerCase()) {
+    var rowId = String(data[i][idColIdx] || "").trim().toLowerCase();
+    var targetId = String(unitId || "").trim().toLowerCase();
+    if (rowId === targetId || rowId === "#" + targetId || rowId === targetId.replace("unit-", "")) {
       const rowNum = i + 1;
       if (progressColIdx !== -1 && progressPercent !== undefined) sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
       if (statusColIdx !== -1 && statusTagihan) sheet.getRange(rowNum, statusColIdx + 1).setValue(statusTagihan);
@@ -435,11 +475,20 @@ function getSlotLabel(slotKey) {
   return map[slotKey] || slotKey;
 }
 
-function mapSlotToHeaderName(slotKey) {
+function getSlotHeaderAliases(slotKey) {
   const map = {
-    foto0: "FOTO_0_DEPAN", foto0_samping: "FOTO_0_SAMPING", foto0_dalam: "FOTO_0_DALAM", foto0_mck: "FOTO_0_MCK",
-    foto50: "FOTO_50_DEPAN", foto50_samping: "FOTO_50_SAMPING", foto50_dalam: "FOTO_50_DALAM", foto50_mck: "FOTO_50_MCK",
-    foto100_1: "FOTO_100_DEPAN", foto100_samping: "FOTO_100_SAMPING", foto100_2: "FOTO_100_DALAM", foto100_3: "FOTO_100_MCK"
+    foto0: ["foto_0_depan", "foto0_depan", "foto0", "foto_0"],
+    foto0_samping: ["foto_0_samping", "foto0_samping", "foto0samping"],
+    foto0_dalam: ["foto_0_dalam", "foto0_dalam", "foto0dalam"],
+    foto0_mck: ["foto_0_mck", "foto0_mck", "foto0mck"],
+    foto50: ["foto_50_depan", "foto50_depan", "foto50"],
+    foto50_samping: ["foto_50_samping", "foto50_samping"],
+    foto50_dalam: ["foto_50_dalam", "foto50_dalam"],
+    foto50_mck: ["foto_50_mck", "foto50_mck"],
+    foto100_1: ["foto_100_depan", "foto100_depan", "foto100_1", "foto100depan"],
+    foto100_samping: ["foto_100_samping", "foto100_samping"],
+    foto100_2: ["foto_100_dalam", "foto100_dalam", "foto100_2"],
+    foto100_3: ["foto_100_mck", "foto100_mck", "foto100_3"]
   };
-  return map[slotKey] || slotKey.toUpperCase();
+  return map[slotKey] || [slotKey, slotKey.toLowerCase()];
 }`;

@@ -61,7 +61,7 @@ export const QuickPhotoModal: React.FC<QuickPhotoModalProps> = ({
   };
 
   const handleFileChange = async (slotKey: DocSlotKey, file: File | undefined) => {
-    if (!file) return;
+    if (!file || uploadingSlot === slotKey) return;
     setUploadingSlot(slotKey);
     try {
       const rawUrl = await new Promise<string>((resolve, reject) => {

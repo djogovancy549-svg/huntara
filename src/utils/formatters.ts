@@ -377,13 +377,39 @@ function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl
 
   const headers = data[0];
 
-  const idColIdx = findColumnIndex(headers, ["id_unit", "idunit", "id"]);
-  const progressColIdx = findColumnIndex(headers, ["progres_persen", "progres", "progress"]);
-  const dateColIdx = findColumnIndex(headers, ["tanggal_update", "tgl_update", "tanggal"]);
-  const folderColIdx = findColumnIndex(headers, ["folder_google_drive", "folder_drive", "folder"]);
-  const photoColIdx = findColumnIndex(headers, getSlotHeaderAliases(slotKey));
+  var idColIdx = findColumnIndex(headers, ["id_unit", "idunit", "id"]);
+  var progressColIdx = findColumnIndex(headers, ["progres_persen", "progres", "progress"]);
+  var dateColIdx = findColumnIndex(headers, ["tanggal_update", "tgl_update", "tanggal"]);
+  var folderColIdx = findColumnIndex(headers, ["folder_google_drive", "folder_drive", "folder", "drivedir"]);
+  var photoColIdx = findColumnIndex(headers, getSlotHeaderAliases(slotKey));
 
   if (idColIdx === -1) return ss.getUrl();
+
+  // Automatically create missing header columns in row 1 if absent
+  if (folderColIdx === -1 && folderUrl) {
+    folderColIdx = headers.length;
+    sheet.getRange(1, folderColIdx + 1).setValue("FOLDER_GOOGLE_DRIVE");
+    headers.push("FOLDER_GOOGLE_DRIVE");
+  }
+
+  if (photoColIdx === -1) {
+    photoColIdx = headers.length;
+    var headerName = mapSlotToHeaderName(slotKey);
+    sheet.getRange(1, photoColIdx + 1).setValue(headerName);
+    headers.push(headerName);
+  }
+
+  if (progressColIdx === -1 && progressPercent !== undefined) {
+    progressColIdx = headers.length;
+    sheet.getRange(1, progressColIdx + 1).setValue("PROGRES_PERSEN");
+    headers.push("PROGRES_PERSEN");
+  }
+
+  if (dateColIdx === -1) {
+    dateColIdx = headers.length;
+    sheet.getRange(1, dateColIdx + 1).setValue("TANGGAL_UPDATE");
+    headers.push("TANGGAL_UPDATE");
+  }
 
   var found = false;
   for (let i = 1; i < data.length; i++) {

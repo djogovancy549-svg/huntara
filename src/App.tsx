@@ -33,22 +33,6 @@ import {
   getTodayIndonesian,
   normalizeDriveImageUrl,
 } from './utils/formatters';
-import {
-  getCurrentFirebaseUser,
-  getGoogleAccessToken,
-  googleSignIn,
-  googleSignOut,
-  initGoogleAuth,
-} from './services/googleAuth';
-import {
-  createHuntaraSpreadsheetInFolder,
-  DriveFolderInspection,
-  inspectDriveFolder,
-  readGoogleSheetDirect,
-  syncMultipleUnitsToSheetDirect,
-  uploadPhotoToDriveFolder,
-  writeUnitPhotoAndLinksToSheet,
-} from './services/googleWorkspace';
 import { DashboardView } from './components/DashboardView';
 import { UnitsView } from './components/UnitsView';
 import { GoogleSheetsView } from './components/GoogleSheetsView';
@@ -59,19 +43,11 @@ import { ToolsView } from './components/ToolsView';
 import { QuickPhotoModal } from './components/QuickPhotoModal';
 import { UnitModal } from './components/UnitModal';
 import { AuthModal } from './components/AuthModal';
-import { GoogleSignInButton } from './components/GoogleSignInButton';
 
 interface ToastState {
   id: number;
   message: string;
   type: 'success' | 'error' | 'info';
-}
-
-interface PendingWorkspaceConfirm {
-  title: string;
-  description: string;
-  confirmLabel: string;
-  onConfirm: () => Promise<void>;
 }
 
 export default function App() {
@@ -82,14 +58,6 @@ export default function App() {
   const [selectedVendorId, setSelectedVendorId] = useState<string>('vendor-emka-utama');
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  // Google Workspace Auth & Drive/Sheets State
-  const [googleUserEmail, setGoogleUserEmail] = useState<string | null>(null);
-  const [hasGoogleToken, setHasGoogleToken] = useState(false);
-  const [folderInspection, setFolderInspection] = useState<DriveFolderInspection | null>(null);
-  const [pendingWorkspaceConfirm, setPendingWorkspaceConfirm] =
-    useState<PendingWorkspaceConfirm | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
 
   // Filters passed from Dashboard click -> UnitsView
   const [unitsInitKec, setUnitsInitKec] = useState<string>('ALL');
@@ -133,22 +101,7 @@ export default function App() {
     setToast({ id, message, type });
     window.setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 5000);
-  }, []);
-
-  useEffect(() => {
-    const unsub = initGoogleAuth(
-      (user, token) => {
-        setGoogleUserEmail(user.email || user.displayName || 'Google User');
-        setHasGoogleToken(Boolean(token));
-      },
-      () => {
-        setHasGoogleToken(false);
-        const cur = getCurrentFirebaseUser();
-        setGoogleUserEmail(cur?.email || null);
-      }
-    );
-    return () => unsub();
+    }, 4500);
   }, []);
 
   useEffect(() => {
@@ -196,83 +149,11 @@ export default function App() {
         });
         if (toastMsg) notify(toastMsg, 'success');
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Gagal menyimpan ke server', 'error');
+        notify(err instanceof Error ? err.message : 'Gagal menyimpan perubahan', 'error');
       }
     },
     [notify]
   );
-
-  const handleInspectDriveFolder = useCallback(
-    async (folderIdOverride?: string, tokenOverride?: string) => {
-      if (!db) return;
-      const token = tokenOverride || getGoogleAccessToken();
-      if (!token) {
-        notify('Silakan Sign in with Google terlebih dahulu.', 'info');
-        return;
-      }
-      const targetId = folderIdOverride || db.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID;
-      try {
-        const info = await inspectDriveFolder(targetId, token);
-        setFolderInspection(info);
-
-        // Auto-select spreadsheet inside folder or named DATABASE_SIM_HUNTARA_NTT
-        if (!db.settings.spreadsheetId) {
-          const matchInFolder =
-            info.spreadsheetsInFolder.find((s) =>
-              s.name.toUpperCase().includes('DATABASE_SIM_HUNTARA')
-            ) || info.spreadsheetsInFolder[0];
-          const matchAny =
-            matchInFolder ||
-            info.allSpreadsheets.find((s) => s.name.toUpperCase().includes('DATABASE_SIM_HUNTARA'));
-
-          if (matchAny) {
-            await persistState(
-              {
-                ...db,
-                settings: {
-                  ...db.settings,
-                  targetDriveFolderId: targetId,
-                  spreadsheetId: matchAny.id,
-                  spreadsheetName: matchAny.name,
-                },
-              },
-              `Spreadsheet "${matchAny.name}" terdeteksi dan terhubung otomatis!`
-            );
-          } else {
-            notify(`Folder "${info.folder.name}" terhubung (${info.children.length} item).`, 'success');
-          }
-        } else {
-          notify(`Folder "${info.folder.name}" berhasil diperiksa.`, 'success');
-        }
-      } catch (err) {
-        notify(
-          err instanceof Error ? err.message : 'Gagal mengakses folder Google Drive tersebut.',
-          'error'
-        );
-      }
-    },
-    [db, notify, persistState]
-  );
-
-  const handleGoogleSignIn = useCallback(async () => {
-    try {
-      const { user, accessToken } = await googleSignIn();
-      setGoogleUserEmail(user.email || user.displayName || 'Google User');
-      setHasGoogleToken(true);
-      notify(`Terhubung ke Google Drive & Sheets sebagai ${user.email}`, 'success');
-      await handleInspectDriveFolder(undefined, accessToken);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal masuk dengan akun Google', 'error');
-    }
-  }, [handleInspectDriveFolder, notify]);
-
-  const handleGoogleSignOut = useCallback(async () => {
-    await googleSignOut();
-    setHasGoogleToken(false);
-    setGoogleUserEmail(null);
-    setFolderInspection(null);
-    notify('Koneksi akun Google telah diputus.', 'info');
-  }, [notify]);
 
   const scopedUnits = useMemo(() => {
     if (!db) return [];
@@ -292,10 +173,21 @@ export default function App() {
     return db.batches.filter((b) => b.vendorId === selectedVendorId);
   }, [db, currentUser, selectedVendorId]);
 
-  const applySheetRowsToLocalState = useCallback(
-    async (rows: GoogleSheetRow[]) => {
-      if (!db) return;
+  const handlePullGoogleSheets = useCallback(async () => {
+    if (!db) return;
+    const webhookUrl = db.settings.webhookUrl;
+    if (!webhookUrl) {
+      notify('URL Webhook Google Apps Script belum diisi.', 'error');
+      setActiveTab('sheets');
+      return;
+    }
+
+    setIsPullingSheets(true);
+    try {
+      const res = await api.pullGoogleSheets(webhookUrl);
+      const rows = Array.isArray(res.data) ? res.data : [];
       setSheetRows(rows);
+
       let updatedCount = 0;
       const nextUnits = db.units.map((u) => {
         const matched = rows.find(
@@ -349,142 +241,35 @@ export default function App() {
       })}`;
       setLastSheetSync(syncTime);
 
-      if (updatedCount > 0) {
+      const nextSettings: AppSettings = {
+        ...db.settings,
+        spreadsheetId: res.spreadsheetUrl || db.settings.spreadsheetId || '',
+        spreadsheetName: res.spreadsheetName || db.settings.spreadsheetName || '',
+      };
+
+      if (updatedCount > 0 || res.spreadsheetUrl) {
         await persistState(
-          { ...db, units: nextUnits },
-          `Berhasil menarik ${rows.length} baris Google Sheet dan memperbarui ${updatedCount} unit!`
+          { ...db, settings: nextSettings, units: nextUnits },
+          updatedCount > 0
+            ? `Berhasil menarik ${rows.length} baris Google Sheet dan memperbarui ${updatedCount} unit!`
+            : `Terhubung ke Google Sheet (${rows.length} baris). Data lokal sudah sinkron.`
         );
       } else {
         notify(`Terhubung ke Google Sheet (${rows.length} baris). Data lokal sudah sinkron.`, 'success');
       }
-    },
-    [db, notify, persistState]
-  );
-
-  const handlePullGoogleSheets = useCallback(async () => {
-    if (!db) return;
-    const token = getGoogleAccessToken();
-    const sheetId = db.settings.spreadsheetId;
-
-    setIsPullingSheets(true);
-    try {
-      if (token && sheetId) {
-        const res = await readGoogleSheetDirect(sheetId, token);
-        await applySheetRowsToLocalState(res.rows);
-        return;
-      }
-
-      const webhookUrl = db.settings.webhookUrl;
-      if (!webhookUrl) {
-        notify('Silakan Sign in with Google & pilih Spreadsheet, atau isi URL Webhook Apps Script.', 'info');
-        setActiveTab('sheets');
-        return;
-      }
-      const res = await api.pullGoogleSheets(webhookUrl);
-      await applySheetRowsToLocalState(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Gagal menarik data dari Google Spreadsheet', 'error');
     } finally {
       setIsPullingSheets(false);
     }
-  }, [db, applySheetRowsToLocalState, notify]);
-
-  const handleCreateSpreadsheetInFolder = async () => {
-    if (!db) return;
-    const token = getGoogleAccessToken();
-    if (!token) {
-      notify('Silakan Sign in with Google terlebih dahulu.', 'error');
-      return;
-    }
-    const targetFolderId = db.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID;
-    try {
-      const created = await createHuntaraSpreadsheetInFolder(
-        targetFolderId,
-        db.units,
-        db.vendors,
-        token
-      );
-      await persistState(
-        {
-          ...db,
-          settings: {
-            ...db.settings,
-            targetDriveFolderId: targetFolderId,
-            spreadsheetId: created.spreadsheetId,
-            spreadsheetName: created.title,
-          },
-        },
-        `Spreadsheet "${created.title}" berhasil dibuat di folder Drive target dan diisi ${db.units.length} unit!`
-      );
-      await handleInspectDriveFolder(targetFolderId, token);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal membuat Spreadsheet di Google Drive', 'error');
-    }
-  };
+  }, [db, notify, persistState]);
 
   const handleUploadSlotToGoogleSheet = async (unit: Unit, slotKey: DocSlotKey, dataUrl: string) => {
     if (!db) return;
-    const token = getGoogleAccessToken();
-    const targetFolderId = db.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID;
-    const targetSheetId = db.settings.spreadsheetId;
-
-    if (token) {
-      // Require explicit user confirmation before writing to Google Drive & Google Sheets via Workspace OAuth
-      setPendingWorkspaceConfirm({
-        title: `Simpan Foto ${slotKey} ke Google Drive & Spreadsheet?`,
-        description: `Foto unit #${unit.noBnba} (${unit.nama}) akan diunggah ke folder Google Drive (${targetFolderId})${
-          targetSheetId
-            ? ` dan link foto serta link folder Drive akan ditulis ke Google Sheet "${
-                db.settings.spreadsheetName || targetSheetId
-              }".`
-            : '.'
-        }`,
-        confirmLabel: 'Unggah ke Drive & Catat ke Sheet',
-        onConfirm: async () => {
-          const uploaded = await uploadPhotoToDriveFolder(
-            targetFolderId,
-            unit,
-            slotKey,
-            dataUrl,
-            token
-          );
-
-          let sheetUpdatedMsg = '';
-          if (targetSheetId) {
-            await writeUnitPhotoAndLinksToSheet(
-              targetSheetId,
-              unit,
-              db.vendors,
-              slotKey,
-              uploaded.directThumbnailUrl,
-              uploaded.unitFolderUrl,
-              token
-            );
-            sheetUpdatedMsg = ' & link berhasil masuk ke Google Sheet!';
-          }
-
-          const nextUnits = db.units.map((u) => {
-            if (u.id !== unit.id) return u;
-            return {
-              ...unit,
-              [slotKey]: uploaded.directThumbnailUrl,
-              folderDriveUrl: uploaded.unitFolderUrl,
-              tanggalUpdateSheet: new Date().toISOString().slice(0, 10),
-            };
-          });
-          await persistState(
-            { ...db, units: nextUnits },
-            `Foto tersimpan di folder Google Drive${sheetUpdatedMsg}`
-          );
-        },
-      });
-      return;
-    }
-
-    // Fallback: Apps Script Webhook
     try {
       const res = await api.uploadPhotoToGoogleSheet({
         webhookUrl: db.settings.webhookUrl,
+        targetFolderId: db.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID,
         unitId: unit.id,
         slotKey,
         dataUrl,
@@ -503,38 +288,26 @@ export default function App() {
           tanggalUpdateSheet: new Date().toISOString().slice(0, 10),
         };
       });
-      await persistState({ ...db, units: nextUnits });
-      notify('Foto tersimpan ke Google Drive & link tercatat di Google Spreadsheet!', 'success');
+      await persistState({
+        ...db,
+        settings: res.spreadsheetUrl
+          ? { ...db.settings, spreadsheetId: res.spreadsheetUrl }
+          : db.settings,
+        units: nextUnits,
+      });
+      notify('Foto tersimpan ke Google Drive & link masuk ke Google Spreadsheet!', 'success');
     } catch (err) {
       notify(
-        `Foto tersimpan lokal. Hubungkan akun Google (Sign in with Google) untuk upload langsung ke folder Drive target: ${
-          err instanceof Error ? err.message : ''
+        `Foto tersimpan lokal, namun gagal kirim ke Google Sheet: ${
+          err instanceof Error ? err.message : 'Network error'
         }`,
-        'info'
+        'error'
       );
     }
   };
 
   const handleSyncSingleUnitToSheet = async (unit: Unit) => {
     if (!db) return;
-    const token = getGoogleAccessToken();
-    const targetSheetId = db.settings.spreadsheetId;
-
-    if (token && targetSheetId) {
-      setPendingWorkspaceConfirm({
-        title: `Perbarui Baris #${unit.noBnba} (${unit.nama}) di Google Sheet?`,
-        description: `Progres (${unit.progres}%), status tagihan (${unit.statusTagihan}), dan tautan unit akan ditulis ke Google Spreadsheet "${
-          db.settings.spreadsheetName || targetSheetId
-        }".`,
-        confirmLabel: 'Perbarui Google Sheet',
-        onConfirm: async () => {
-          await syncMultipleUnitsToSheetDirect(targetSheetId, [unit], db.vendors, token);
-          notify(`Unit #${unit.noBnba} (${unit.nama}) berhasil diperbarui di Google Sheet!`, 'success');
-        },
-      });
-      return;
-    }
-
     try {
       await api.syncUnitToGoogleSheet({
         webhookUrl: db.settings.webhookUrl,
@@ -552,27 +325,6 @@ export default function App() {
 
   const handlePushUnitsToSheets = async (targetUnits: Unit[]) => {
     if (!db) return;
-    const token = getGoogleAccessToken();
-    const targetSheetId = db.settings.spreadsheetId;
-
-    if (token && targetSheetId) {
-      try {
-        const res = await syncMultipleUnitsToSheetDirect(
-          targetSheetId,
-          targetUnits,
-          db.vendors,
-          token
-        );
-        notify(
-          `Berhasil memperbarui ${res.updatedCount} baris & menambah ${res.appendedCount} baris di Google Sheet!`,
-          'success'
-        );
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Gagal menulis ke Google Sheet', 'error');
-      }
-      return;
-    }
-
     let ok = 0;
     for (const u of targetUnits) {
       try {
@@ -692,21 +444,19 @@ export default function App() {
     await persistState({ ...db, settings: nextSettings }, 'Bobot Master RAB berhasil diperbarui.');
   };
 
-  const handleSaveWorkspaceConfig = async (cfg: {
-    targetDriveFolderId: string;
-    spreadsheetId: string;
-    spreadsheetName: string;
+  const handleSaveSheetsConfig = async (cfg: {
     webhookUrl: string;
+    targetDriveFolderId: string;
+    spreadsheetUrl?: string;
   }) => {
     if (!db) return;
     const nextSettings: AppSettings = {
       ...db.settings,
-      targetDriveFolderId: cfg.targetDriveFolderId,
-      spreadsheetId: cfg.spreadsheetId,
-      spreadsheetName: cfg.spreadsheetName,
       webhookUrl: cfg.webhookUrl,
+      targetDriveFolderId: cfg.targetDriveFolderId,
+      spreadsheetId: cfg.spreadsheetUrl || db.settings.spreadsheetId || '',
     };
-    await persistState({ ...db, settings: nextSettings }, 'Konfigurasi Google Drive & Sheets disimpan.');
+    await persistState({ ...db, settings: nextSettings }, 'Pengaturan Google Drive & Sheets disimpan.');
   };
 
   const handleExportJson = () => {
@@ -840,7 +590,7 @@ export default function App() {
   const navItems: Array<{ id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'dashboard', label: 'Dashboard Progres', icon: LayoutDashboard },
     { id: 'units', label: 'Daftar BNBA', icon: Home },
-    { id: 'sheets', label: 'Drive & Google Sheets', icon: FileSpreadsheet },
+    { id: 'sheets', label: 'Google Sheets & Drive', icon: FileSpreadsheet },
     { id: 'batches', label: 'Pencairan Batch', icon: CreditCard },
     { id: 'print', label: 'Pusat Cetak PDF', icon: Printer },
     { id: 'vendors', label: 'Profil Vendor', icon: Building2 },
@@ -850,7 +600,7 @@ export default function App() {
   const pageMeta: Record<ActiveTab, { title: string; breadcrumb: string }> = {
     dashboard: { title: 'Dashboard Pemantauan Progres Wilayah', breadcrumb: 'SIM-HUNTARA NTT / Dashboard' },
     units: { title: 'Daftar Penerima Manfaat (BNBA)', breadcrumb: 'SIM-HUNTARA NTT / Daftar BNBA' },
-    sheets: { title: 'Koneksi Folder Google Drive & Google Sheets', breadcrumb: 'SIM-HUNTARA NTT / Drive & Sheets' },
+    sheets: { title: 'Sinkronisasi Google Spreadsheet & Drive', breadcrumb: 'SIM-HUNTARA NTT / Google Sheets' },
     batches: { title: 'Pengajuan Pencairan Dana Termin', breadcrumb: 'SIM-HUNTARA NTT / Pencairan Batch' },
     print: { title: 'Pusat Dokumen & Cetak Resmi A4', breadcrumb: 'SIM-HUNTARA NTT / Pusat Cetak' },
     vendors: { title: 'Profil Kontraktor & Master RAB', breadcrumb: 'SIM-HUNTARA NTT / Profil Vendor' },
@@ -998,7 +748,6 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Top Bar Contract (3 zones) */}
         <header className="no-print sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -1020,19 +769,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {!hasGoogleToken ? (
-              <GoogleSignInButton onClick={handleGoogleSignIn} label="Sign in with Google" />
-            ) : (
-              <button
-                type="button"
-                onClick={handlePullGoogleSheets}
-                disabled={isPullingSheets}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isPullingSheets ? 'animate-spin' : ''}`} />
-                <span>Tarik Google Sheet</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handlePullGoogleSheets}
+              disabled={isPullingSheets}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isPullingSheets ? 'animate-spin' : ''}`} />
+              <span>Tarik Google Sheet</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab('batches')}
@@ -1092,20 +837,12 @@ export default function App() {
             <GoogleSheetsView
               webhookUrl={db.settings.webhookUrl}
               targetDriveFolderId={db.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID}
-              spreadsheetId={db.settings.spreadsheetId || ''}
-              spreadsheetName={db.settings.spreadsheetName || ''}
-              googleUserEmail={googleUserEmail}
-              hasGoogleToken={hasGoogleToken}
-              folderInspection={folderInspection}
+              spreadsheetUrl={db.settings.spreadsheetId}
               sheetRows={sheetRows}
               units={scopedUnits}
               lastSheetSync={lastSheetSync}
               isPulling={isPullingSheets}
-              onGoogleSignIn={handleGoogleSignIn}
-              onGoogleSignOut={handleGoogleSignOut}
-              onSaveWorkspaceConfig={handleSaveWorkspaceConfig}
-              onInspectDriveFolder={(folderId) => handleInspectDriveFolder(folderId)}
-              onCreateSpreadsheetInFolder={handleCreateSpreadsheetInFolder}
+              onSaveConfig={handleSaveSheetsConfig}
               onPullFromSheets={handlePullGoogleSheets}
               onPushUnitsToSheets={handlePushUnitsToSheets}
               onNotify={notify}
@@ -1218,55 +955,6 @@ export default function App() {
           }}
           onClose={() => setShowAuthModal(false)}
         />
-      )}
-
-      {/* Mandatory User Confirmation Dialog for Google Drive / Sheets Mutations */}
-      {pendingWorkspaceConfirm && (
-        <div
-          className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => !confirmBusy && setPendingWorkspaceConfirm(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl"
-          >
-            <h3 className="text-base font-bold text-slate-900">{pendingWorkspaceConfirm.title}</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {pendingWorkspaceConfirm.description}
-            </p>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={confirmBusy}
-                onClick={() => setPendingWorkspaceConfirm(null)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer disabled:opacity-50"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={confirmBusy}
-                onClick={async () => {
-                  setConfirmBusy(true);
-                  try {
-                    await pendingWorkspaceConfirm.onConfirm();
-                    setPendingWorkspaceConfirm(null);
-                  } catch (err) {
-                    notify(
-                      err instanceof Error ? err.message : 'Gagal mengirim ke Google Drive/Sheets',
-                      'error'
-                    );
-                  } finally {
-                    setConfirmBusy(false);
-                  }
-                }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer disabled:opacity-60"
-              >
-                {confirmBusy ? 'Memproses...' : pendingWorkspaceConfirm.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Toast Notification */}

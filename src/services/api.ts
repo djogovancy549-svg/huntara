@@ -6,6 +6,8 @@ const LOCAL_DB_STORAGE_KEY = 'sim_huntara_db_v1';
 export interface SheetPullResponse {
   status: 'success' | 'error';
   total?: number;
+  spreadsheetUrl?: string;
+  spreadsheetName?: string;
   data?: GoogleSheetRow[];
   message?: string;
 }
@@ -16,6 +18,7 @@ export interface SheetPhotoUploadResponse {
   fileUrl?: string;
   directThumbnailUrl?: string;
   folderUrl?: string;
+  spreadsheetUrl?: string;
   unitId?: string;
   slotKey?: string;
 }
@@ -59,7 +62,7 @@ function writeLocalDb(partial: Partial<DatabaseState>): DatabaseState {
   try {
     localStorage.setItem(LOCAL_DB_STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // Ignore storage quota exceeded if large base64 photos are kept in memory / Drive
+    // Ignore storage quota exceeded
   }
   return next;
 }
@@ -93,7 +96,7 @@ export const api = {
         return serverDb;
       }
     } catch {
-      // Static host fallback (e.g. Cloudflare Pages / Vercel)
+      // Static host fallback
     }
     return readLocalDb();
   },
@@ -108,7 +111,7 @@ export const api = {
       });
       if (serverRes) return serverRes;
     } catch {
-      // Static host fallback already saved to localStorage
+      // Static host fallback
     }
     return { ok: true, savedAt: new Date().toISOString() };
   },
@@ -122,7 +125,7 @@ export const api = {
       });
       if (serverRes?.url) return serverRes;
     } catch {
-      // Static host fallback: keep compressed dataUrl
+      // Static host fallback
     }
     return { ok: true, url: dataUrl };
   },
@@ -143,7 +146,6 @@ export const api = {
       throw new Error('URL Webhook Google Apps Script belum diatur.');
     }
 
-    // Direct browser fetch fallback for Cloudflare Pages / static hosting
     const directRes = await fetch(webhookUrl, { method: 'GET' });
     const text = await directRes.text();
     let json: SheetPullResponse;
@@ -162,6 +164,7 @@ export const api = {
 
   async uploadPhotoToGoogleSheet(payload: {
     webhookUrl?: string;
+    targetFolderId?: string;
     unitId: string;
     slotKey: string;
     dataUrl: string;
@@ -190,6 +193,7 @@ export const api = {
 
     const bodyStr = JSON.stringify({
       action: 'upload_photo',
+      targetFolderId: payload.targetFolderId,
       unitId: payload.unitId,
       slotKey: payload.slotKey,
       dataUrl: payload.dataUrl,
@@ -209,7 +213,6 @@ export const api = {
       if (json.status === 'error') throw new Error(json.message || 'Gagal upload foto');
       return json;
     } catch {
-      // Fallback to no-cors when browser blocks GAS 302 redirect CORS header on static hosting
       await fetch(payload.webhookUrl, {
         method: 'POST',
         mode: 'no-cors',

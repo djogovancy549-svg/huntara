@@ -225,6 +225,7 @@ export const GOOGLE_APPS_SCRIPT_CODE = `/**
  * SISTEM INFORMASI MANAJEMEN HUNTARA BNPB - PROV. NTT
  * SCRIPT JEMBATAN WEBHOOK (GOOGLE APPS SCRIPT)
  * TARGET FOLDER DRIVE: https://drive.google.com/drive/folders/18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj
+ * TANPA LOGIN GOOGLE / TANPA FIREBASE / TANPA GOOGLE CLOUD CONSOLE
  * ==============================================================================
  */
 
@@ -232,10 +233,11 @@ const MAIN_FOLDER_ID = "18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj";
 const MAIN_FOLDER_NAME = "DOKUMENTASI_SIM_HUNTARA_BNPB_NTT";
 const SHEET_NAME = "DATABASE_SIM_HUNTARA_NTT";
 
-function getTargetRootFolder() {
+function getTargetRootFolder(overrideFolderId) {
+  const folderId = overrideFolderId || MAIN_FOLDER_ID;
   try {
-    if (MAIN_FOLDER_ID) {
-      return DriveApp.getFolderById(MAIN_FOLDER_ID);
+    if (folderId) {
+      return DriveApp.getFolderById(folderId);
     }
   } catch (e) {}
   return getOrCreateFolder(DriveApp.getRootFolder(), MAIN_FOLDER_NAME);
@@ -268,6 +270,8 @@ function doGet(e) {
 
     return ContentService.createTextOutput(JSON.stringify({
       status: "success",
+      spreadsheetUrl: ss.getUrl(),
+      spreadsheetName: ss.getName(),
       total: rows.length,
       data: rows
     })).setMimeType(ContentService.MimeType.JSON);
@@ -305,4 +309,137 @@ function doPost(e) {
       message: err.toString()
     })).setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+function handlePhotoUpload(payload) {
+  const { unitId, slotKey, dataUrl, recipientName, desa, progressPercent, targetFolderId } = payload;
+  if (!dataUrl) throw new Error("Data foto (dataUrl) kosong");
+
+  const mainFolder = getTargetRootFolder(targetFolderId);
+  const folderDesa = getOrCreateFolder(mainFolder, desa || "Umum");
+  const folderUnit = getOrCreateFolder(
+    folderDesa,
+    unitId + "_" + String(recipientName || "Unit").replace(/[^a-zA-Z0-9 ]/g, "")
+  );
+
+  const match = dataUrl.match(/^data:image\\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (!match) throw new Error("Format gambar Base64 tidak valid");
+
+  const rawType = match[1].toLowerCase();
+  const ext = rawType === "jpeg" ? "jpg" : rawType;
+  const mimeType = ext === "jpg" ? "image/jpeg" : "image/" + ext;
+  const decodedBlob = Utilities.newBlob(Utilities.base64Decode(match[2]), mimeType);
+
+  const labelSlot = getSlotLabel(slotKey);
+  const fileName = unitId + "_" + labelSlot + "_" + Utilities.formatDate(new Date(), "GMT+8", "yyyyMMdd_HHmmss") + "." + ext;
+  decodedBlob.setName(fileName);
+
+  const file = folderUnit.createFile(decodedBlob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  const fileUrl = file.getUrl();
+  const directThumbnailUrl = "https://lh3.googleusercontent.com/d/" + file.getId();
+  const folderUrl = folderUnit.getUrl();
+
+  const sheetUrl = updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl, progressPercent, folderUrl);
+
+  return ContentService.createTextOutput(JSON.stringify({
+    status: "success",
+    message: "Foto berhasil disimpan ke Google Drive & link masuk ke Spreadsheet!",
+    fileUrl: fileUrl,
+    directThumbnailUrl: directThumbnailUrl,
+    folderUrl: folderUrl,
+    spreadsheetUrl: sheetUrl,
+    unitId: unitId,
+    slotKey: slotKey
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function updateSpreadsheetWithPhoto(unitId, slotKey, fileUrl, directThumbnailUrl, progressPercent, folderUrl) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0];
+
+  const idColIdx = headers.indexOf("ID_UNIT");
+  const progressColIdx = headers.indexOf("PROGRES_PERSEN");
+  const dateColIdx = headers.indexOf("TANGGAL_UPDATE");
+  const folderColIdx = headers.indexOf("FOLDER_GOOGLE_DRIVE");
+  const photoColIdx = headers.indexOf(mapSlotToHeaderName(slotKey));
+
+  if (idColIdx === -1) return ss.getUrl();
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][idColIdx]).trim().toLowerCase() === String(unitId).trim().toLowerCase()) {
+      const rowNum = i + 1;
+      if (photoColIdx !== -1) sheet.getRange(rowNum, photoColIdx + 1).setValue(directThumbnailUrl || fileUrl);
+      if (progressColIdx !== -1 && progressPercent !== undefined && progressPercent !== null) {
+        sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
+      }
+      if (dateColIdx !== -1) {
+        sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
+      }
+      if (folderColIdx !== -1 && folderUrl) sheet.getRange(rowNum, folderColIdx + 1).setValue(folderUrl);
+      break;
+    }
+  }
+  return ss.getUrl();
+}
+
+function handleUnitSync(payload) {
+  const { unitId, progressPercent, statusTagihan, perubahanDenah, keteranganDenah } = payload;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0];
+
+  const idColIdx = headers.indexOf("ID_UNIT");
+  const progressColIdx = headers.indexOf("PROGRES_PERSEN");
+  const statusColIdx = headers.indexOf("STATUS_TAGIHAN");
+  const denahColIdx = headers.indexOf("PERUBAHAN_DENAH");
+  const ketDenahColIdx = headers.indexOf("KETERANGAN_DENAH");
+  const dateColIdx = headers.indexOf("TANGGAL_UPDATE");
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][idColIdx]).trim().toLowerCase() === String(unitId).trim().toLowerCase()) {
+      const rowNum = i + 1;
+      if (progressColIdx !== -1 && progressPercent !== undefined) sheet.getRange(rowNum, progressColIdx + 1).setValue(progressPercent + "%");
+      if (statusColIdx !== -1 && statusTagihan) sheet.getRange(rowNum, statusColIdx + 1).setValue(statusTagihan);
+      if (denahColIdx !== -1 && perubahanDenah !== undefined) sheet.getRange(rowNum, denahColIdx + 1).setValue(perubahanDenah ? "YA" : "TIDAK");
+      if (ketDenahColIdx !== -1 && keteranganDenah) sheet.getRange(rowNum, ketDenahColIdx + 1).setValue(keteranganDenah);
+      if (dateColIdx !== -1) {
+        sheet.getRange(rowNum, dateColIdx + 1).setValue(Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss"));
+      }
+      break;
+    }
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({
+    status: "success",
+    message: "Data unit berhasil disinkronkan ke Spreadsheet!"
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function getOrCreateFolder(parentFolder, folderName) {
+  const folders = parentFolder.getFoldersByName(folderName);
+  if (folders.hasNext()) return folders.next();
+  return parentFolder.createFolder(folderName);
+}
+
+function getSlotLabel(slotKey) {
+  const map = {
+    foto0: "0_Depan", foto0_samping: "0_Samping", foto0_dalam: "0_Dalam", foto0_mck: "0_MCK",
+    foto50: "50_Depan", foto50_samping: "50_Samping", foto50_dalam: "50_Dalam", foto50_mck: "50_MCK",
+    foto100_1: "100_Depan", foto100_samping: "100_Samping", foto100_2: "100_Dalam", foto100_3: "100_MCK"
+  };
+  return map[slotKey] || slotKey;
+}
+
+function mapSlotToHeaderName(slotKey) {
+  const map = {
+    foto0: "FOTO_0_DEPAN", foto0_samping: "FOTO_0_SAMPING", foto0_dalam: "FOTO_0_DALAM", foto0_mck: "FOTO_0_MCK",
+    foto50: "FOTO_50_DEPAN", foto50_samping: "FOTO_50_SAMPING", foto50_dalam: "FOTO_50_DALAM", foto50_mck: "FOTO_50_MCK",
+    foto100_1: "FOTO_100_DEPAN", foto100_samping: "FOTO_100_SAMPING", foto100_2: "FOTO_100_DALAM", foto100_3: "FOTO_100_MCK"
+  };
+  return map[slotKey] || slotKey.toUpperCase();
 }`;

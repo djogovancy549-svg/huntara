@@ -288,6 +288,7 @@ async function startServer() {
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action: 'upload_photo',
+          targetFolderId: payload.targetFolderId,
           unitId: payload.unitId,
           slotKey: payload.slotKey,
           dataUrl: payload.dataUrl,

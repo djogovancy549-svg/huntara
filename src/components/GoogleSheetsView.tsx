@@ -18,9 +18,11 @@ import {
 import { GoogleSheetRow, Unit } from '../types/huntara';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
+  DEFAULT_SPREADSHEET_URL,
   DEFAULT_WEBHOOK_URL,
   extractDriveFolderId,
   GOOGLE_APPS_SCRIPT_CODE,
+  parseSheetProgressPercent,
 } from '../utils/formatters';
 import { PhotoSlideBanner, SlideBannerItem } from './PhotoSlideBanner';
 import slideImg1 from '../assets/images/huntara_slide_unit_selesai_1796134497884.jpg';
@@ -60,7 +62,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     `https://drive.google.com/drive/folders/${targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID}`
   );
   const [urlInput, setUrlInput] = useState(webhookUrl || DEFAULT_WEBHOOK_URL);
-  const [sheetLinkInput, setSheetLinkInput] = useState(spreadsheetUrl || '');
+  const [sheetLinkInput, setSheetLinkInput] = useState(spreadsheetUrl || DEFAULT_SPREADSHEET_URL);
   const [search, setSearch] = useState('');
   const [activeSubTab, setActiveSubTab] = useState<'settings' | 'explorer' | 'script'>('settings');
   const [isPushingAll, setIsPushingAll] = useState(false);
@@ -74,7 +76,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
   }, [webhookUrl]);
 
   useEffect(() => {
-    if (spreadsheetUrl) setSheetLinkInput(spreadsheetUrl);
+    setSheetLinkInput(spreadsheetUrl || DEFAULT_SPREADSHEET_URL);
   }, [spreadsheetUrl]);
 
   const normalizedFolderId = extractDriveFolderId(folderInput) || DEFAULT_DRIVE_FOLDER_ID;
@@ -609,7 +611,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
                           {String(row.DESA || '-')} · {String(row.KECAMATAN || '-')}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-slate-900 tabular-nums">
-                          {String(row.PROGRES_PERSEN ?? '0%')}
+                          {`${parseSheetProgressPercent(row.PROGRES_PERSEN) ?? 0}%`}
                         </td>
                         <td className="py-3 px-3">
                           <span

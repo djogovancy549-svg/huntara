@@ -219,8 +219,26 @@ export function extractSpreadsheetId(input: string): string {
 }
 
 export const DEFAULT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbz6xzraKdr5G9DtrN6FC0GQgTyA9_Pbtf9uvnsLrMIKeP1QW5NXvwPY6Ayn4uiHjeH7/exec';
+  'https://script.google.com/macros/s/AKfycbw38lMkKGRhGpacS4YajfETX56nZcte4oGBR7xBOV-DIW1BjLzV6Xlb58N4wQxnX3d1/exec';
+export const DEFAULT_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1DvFQ0Sgr3q9FJIgiMzIE8iUwMJvaGCKiQP799OJyNOk/edit';
 export const DEFAULT_DRIVE_FOLDER_ID = '1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u';
+
+export function parseSheetProgressPercent(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw === 'number') {
+    if (isNaN(raw)) return null;
+    if (raw > 0 && raw <= 1) return Math.round(raw * 100);
+    return Math.round(raw);
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  const hasPct = str.includes('%');
+  const num = parseFloat(str.replace('%', '').replace(',', '.'));
+  if (isNaN(num)) return null;
+  if (!hasPct && num > 0 && num <= 1) return Math.round(num * 100);
+  return Math.round(num);
+}
 
 export const GOOGLE_APPS_SCRIPT_CODE = `/**
  * ==============================================================================

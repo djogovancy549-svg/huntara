@@ -108,8 +108,10 @@
         "keterangan": "Kabel NYM, lampu LED, saklar & MCB"
       }
     ],
-    "webhookUrl": "https://script.google.com/macros/s/AKfycbz6xzraKdr5G9DtrN6FC0GQgTyA9_Pbtf9uvnsLrMIKeP1QW5NXvwPY6Ayn4uiHjeH7/exec",
-    "targetDriveFolderId": "1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u"
+    "webhookUrl": "https://script.google.com/macros/s/AKfycbw38lMkKGRhGpacS4YajfETX56nZcte4oGBR7xBOV-DIW1BjLzV6Xlb58N4wQxnX3d1/exec",
+    "targetDriveFolderId": "1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u",
+    "spreadsheetId": "https://docs.google.com/spreadsheets/d/1DvFQ0Sgr3q9FJIgiMzIE8iUwMJvaGCKiQP799OJyNOk/edit",
+    "spreadsheetName": "DATABASE_SIM_HUNTARA_NTT"
   },
   "vendors": [
     {

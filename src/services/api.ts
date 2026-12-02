@@ -1,11 +1,12 @@
 import seedDatabase from '../data/seedDatabase.json';
 import { DatabaseState, GoogleSheetRow, UserAccount } from '../types/huntara';
-import { DEFAULT_DRIVE_FOLDER_ID, DEFAULT_WEBHOOK_URL } from '../utils/formatters';
+import { DEFAULT_DRIVE_FOLDER_ID, DEFAULT_SPREADSHEET_URL, DEFAULT_WEBHOOK_URL } from '../utils/formatters';
 import { buildSecurityAuditReport, runLocalSecurityAnalysis } from '../utils/securityAnalyzer';
 
 const LEGACY_WEBHOOK_PREFIXES = [
   'https://script.google.com/macros/s/AKfycbwhI05jYqoebN8Ogw0Krl8dnQ6vAz44ydmT0WsayroyUtN6T8MX62FZz_bNHPzjJH_q',
   'https://script.google.com/macros/s/AKfycbxIcw0QqHMNsVe4wr0P3SFhkAis5V2_ASD6vZiwKFGZALUCKs3wmbWJvuh-ZkIPzUPG',
+  'https://script.google.com/macros/s/AKfycbz6xzraKdr5G9DtrN6FC0GQgTyA9_Pbtf9uvnsLrMIKeP1QW5NXvwPY6Ayn4uiHjeH7',
 ];
 
 const LOCAL_DB_STORAGE_KEY = 'sim_huntara_db_v1';
@@ -109,6 +110,9 @@ function readLocalDb(): DatabaseState {
     }
     if (!mergedSettings.targetDriveFolderId || mergedSettings.targetDriveFolderId === '18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj') {
       mergedSettings.targetDriveFolderId = DEFAULT_DRIVE_FOLDER_ID;
+    }
+    if (!mergedSettings.spreadsheetId) {
+      mergedSettings.spreadsheetId = DEFAULT_SPREADSHEET_URL;
     }
     return {
       settings: mergedSettings,

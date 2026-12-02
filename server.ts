@@ -35,7 +35,9 @@ interface DbSchema {
 }
 
 const EMBEDDED_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbz6xzraKdr5G9DtrN6FC0GQgTyA9_Pbtf9uvnsLrMIKeP1QW5NXvwPY6Ayn4uiHjeH7/exec';
+  'https://script.google.com/macros/s/AKfycbw38lMkKGRhGpacS4YajfETX56nZcte4oGBR7xBOV-DIW1BjLzV6Xlb58N4wQxnX3d1/exec';
+const EMBEDDED_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1DvFQ0Sgr3q9FJIgiMzIE8iUwMJvaGCKiQP799OJyNOk/edit';
 const EMBEDDED_DRIVE_FOLDER_ID = '1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u';
 const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session-secret');
 
@@ -70,6 +72,8 @@ function getDefaultDb(): DbSchema {
       minimalUnitTagihan: 10,
       targetDriveFolderId: EMBEDDED_DRIVE_FOLDER_ID,
       webhookUrl: EMBEDDED_WEBHOOK_URL,
+      spreadsheetId: EMBEDDED_SPREADSHEET_URL,
+      spreadsheetName: 'DATABASE_SIM_HUNTARA_NTT',
     },
     vendors: [],
     units: [],
@@ -97,6 +101,9 @@ function readDb(): DbSchema {
     }
     if (typeof mergedSettings.targetDriveFolderId !== 'string' || !mergedSettings.targetDriveFolderId.trim()) {
       mergedSettings.targetDriveFolderId = EMBEDDED_DRIVE_FOLDER_ID;
+    }
+    if (typeof mergedSettings.spreadsheetId !== 'string' || !mergedSettings.spreadsheetId.trim()) {
+      mergedSettings.spreadsheetId = EMBEDDED_SPREADSHEET_URL;
     }
     return {
       settings: mergedSettings,

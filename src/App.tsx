@@ -33,9 +33,11 @@ import {
 import { api, ApiHttpError, LoginResponse } from './services/api';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
+  DEFAULT_SPREADSHEET_URL,
   DEFAULT_WEBHOOK_URL,
   getTodayIndonesian,
   normalizeDriveImageUrl,
+  parseSheetProgressPercent,
 } from './utils/formatters';
 import { DashboardView } from './components/DashboardView';
 import { UnitsView } from './components/UnitsView';
@@ -259,6 +261,9 @@ export default function App() {
         if (!data.settings.targetDriveFolderId) {
           data.settings.targetDriveFolderId = DEFAULT_DRIVE_FOLDER_ID;
         }
+        if (!data.settings.spreadsheetId) {
+          data.settings.spreadsheetId = DEFAULT_SPREADSHEET_URL;
+        }
         dbRef.current = data;
         setDb(data);
         if (user.role === 'vendor' && user.vendorId) {
@@ -430,12 +435,10 @@ export default function App() {
           }
         }
 
-        if (matched.PROGRES_PERSEN !== undefined && matched.PROGRES_PERSEN !== '') {
-          const parsedProg = parseInt(String(matched.PROGRES_PERSEN), 10);
-          if (!isNaN(parsedProg) && parsedProg > (nextUnit.progres || 0)) {
-            nextUnit.progres = parsedProg;
-            changed = true;
-          }
+        const parsedProg = parseSheetProgressPercent(matched.PROGRES_PERSEN);
+        if (parsedProg !== null && parsedProg > (nextUnit.progres || 0)) {
+          nextUnit.progres = parsedProg;
+          changed = true;
         }
 
         if (matched.FOLDER_GOOGLE_DRIVE && typeof matched.FOLDER_GOOGLE_DRIVE === 'string') {

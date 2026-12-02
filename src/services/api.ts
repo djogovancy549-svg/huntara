@@ -1,6 +1,12 @@
 import seedDatabase from '../data/seedDatabase.json';
 import { DatabaseState, GoogleSheetRow, UserAccount } from '../types/huntara';
+import { DEFAULT_DRIVE_FOLDER_ID, DEFAULT_WEBHOOK_URL } from '../utils/formatters';
 import { buildSecurityAuditReport, runLocalSecurityAnalysis } from '../utils/securityAnalyzer';
+
+const LEGACY_WEBHOOK_PREFIXES = [
+  'https://script.google.com/macros/s/AKfycbwhI05jYqoebN8Ogw0Krl8dnQ6vAz44ydmT0WsayroyUtN6T8MX62FZz_bNHPzjJH_q',
+  'https://script.google.com/macros/s/AKfycbxIcw0QqHMNsVe4wr0P3SFhkAis5V2_ASD6vZiwKFGZALUCKs3wmbWJvuh-ZkIPzUPG',
+];
 
 const LOCAL_DB_STORAGE_KEY = 'sim_huntara_db_v1';
 
@@ -94,8 +100,18 @@ function readLocalDb(): DatabaseState {
       };
     }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
+    const mergedSettings = { ...seed.settings, ...(parsed.settings || {}) };
+    if (
+      !mergedSettings.webhookUrl ||
+      LEGACY_WEBHOOK_PREFIXES.some((prefix) => String(mergedSettings.webhookUrl).startsWith(prefix))
+    ) {
+      mergedSettings.webhookUrl = DEFAULT_WEBHOOK_URL;
+    }
+    if (!mergedSettings.targetDriveFolderId || mergedSettings.targetDriveFolderId === '18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj') {
+      mergedSettings.targetDriveFolderId = DEFAULT_DRIVE_FOLDER_ID;
+    }
     return {
-      settings: { ...seed.settings, ...(parsed.settings || {}) },
+      settings: mergedSettings,
       vendors: Array.isArray(parsed.vendors) && parsed.vendors.length > 0 ? parsed.vendors : seed.vendors,
       units: Array.isArray(parsed.units) && parsed.units.length > 0 ? parsed.units : seed.units,
       batches: Array.isArray(parsed.batches) ? parsed.batches : seed.batches,
@@ -347,22 +363,19 @@ export const api = {
   },
 
   async pullGoogleSheets(webhookUrl?: string): Promise<SheetPullResponse> {
-    const qs = webhookUrl ? `?webhookUrl=${encodeURIComponent(webhookUrl)}` : '';
+    const effectiveUrl = (webhookUrl || '').trim() || DEFAULT_WEBHOOK_URL;
+    const qs = `?webhookUrl=${encodeURIComponent(effectiveUrl)}`;
     try {
       const proxyRes = await tryJsonFetch<SheetPullResponse>(`/api/sheets/pull${qs}`);
       if (proxyRes) {
         if (proxyRes.status === 'error') throw new Error(proxyRes.message || 'Apps Script error');
         return proxyRes;
       }
-    } catch (err) {
-      if (!webhookUrl) throw err;
+    } catch {
+      // Fallback to direct Apps Script call below
     }
 
-    if (!webhookUrl) {
-      throw new Error('URL Webhook Google Apps Script belum diatur.');
-    }
-
-    const directRes = await fetch(webhookUrl, { method: 'GET' });
+    const directRes = await fetch(effectiveUrl, { method: 'GET' });
     const text = await directRes.text();
     let json: SheetPullResponse;
     try {
@@ -389,27 +402,30 @@ export const api = {
     kecamatan: string;
     progressPercent: number;
   }): Promise<SheetPhotoUploadResponse> {
+    const effectiveUrl = (payload.webhookUrl || '').trim() || DEFAULT_WEBHOOK_URL;
+    const effectiveFolderId = (payload.targetFolderId || '').trim() || DEFAULT_DRIVE_FOLDER_ID;
+
     try {
       const proxyRes = await tryJsonFetch<SheetPhotoUploadResponse>('/api/sheets/upload-photo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          webhookUrl: effectiveUrl,
+          targetFolderId: effectiveFolderId,
+        }),
       });
       if (proxyRes) {
         if (proxyRes.status === 'error') throw new Error(proxyRes.message || 'Gagal upload foto');
         return proxyRes;
       }
-    } catch (err) {
-      if (!payload.webhookUrl) throw err;
-    }
-
-    if (!payload.webhookUrl) {
-      throw new Error('URL Webhook Google Apps Script belum diatur.');
+    } catch {
+      // Fallback to direct Apps Script call below
     }
 
     const bodyStr = JSON.stringify({
       action: 'upload_photo',
-      targetFolderId: payload.targetFolderId,
+      targetFolderId: effectiveFolderId,
       unitId: payload.unitId,
       slotKey: payload.slotKey,
       dataUrl: payload.dataUrl,
@@ -420,7 +436,7 @@ export const api = {
     });
 
     try {
-      const directRes = await fetch(payload.webhookUrl, {
+      const directRes = await fetch(effectiveUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: bodyStr,
@@ -429,7 +445,7 @@ export const api = {
       if (json.status === 'error') throw new Error(json.message || 'Gagal upload foto');
       return json;
     } catch {
-      await fetch(payload.webhookUrl, {
+      await fetch(effectiveUrl, {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -450,22 +466,23 @@ export const api = {
     perubahanDenah?: boolean;
     keteranganDenah?: string;
   }): Promise<SheetSyncUnitResponse> {
+    const effectiveUrl = (payload.webhookUrl || '').trim() || DEFAULT_WEBHOOK_URL;
+
     try {
       const proxyRes = await tryJsonFetch<SheetSyncUnitResponse>('/api/sheets/sync-unit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          webhookUrl: effectiveUrl,
+        }),
       });
       if (proxyRes) {
         if (proxyRes.status === 'error') throw new Error(proxyRes.message || 'Gagal sinkronisasi unit');
         return proxyRes;
       }
-    } catch (err) {
-      if (!payload.webhookUrl) throw err;
-    }
-
-    if (!payload.webhookUrl) {
-      throw new Error('URL Webhook Google Apps Script belum diatur.');
+    } catch {
+      // Fallback to direct Apps Script call below
     }
 
     const bodyStr = JSON.stringify({
@@ -478,7 +495,7 @@ export const api = {
     });
 
     try {
-      const directRes = await fetch(payload.webhookUrl, {
+      const directRes = await fetch(effectiveUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: bodyStr,
@@ -487,7 +504,7 @@ export const api = {
       if (json.status === 'error') throw new Error(json.message || 'Gagal sinkronisasi unit');
       return json;
     } catch {
-      await fetch(payload.webhookUrl, {
+      await fetch(effectiveUrl, {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },

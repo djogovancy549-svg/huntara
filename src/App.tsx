@@ -33,6 +33,7 @@ import {
 import { api, ApiHttpError, LoginResponse } from './services/api';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
+  DEFAULT_WEBHOOK_URL,
   getTodayIndonesian,
   normalizeDriveImageUrl,
 } from './utils/formatters';
@@ -56,6 +57,10 @@ interface ToastState {
 
 export default function App() {
   const [db, setDb] = useState<DatabaseState | null>(null);
+  const dbRef = useRef<DatabaseState | null>(null);
+  useEffect(() => {
+    dbRef.current = db;
+  }, [db]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
@@ -198,9 +203,11 @@ export default function App() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!securityConfig.blockDevShortcuts) return;
-      const key = e.key.toUpperCase();
+      const rawKey = typeof e.key === 'string' ? e.key : '';
+      if (!rawKey) return;
+      const key = rawKey.toUpperCase();
       const ctrlOrMeta = e.ctrlKey || e.metaKey;
-      const isF12 = e.key === 'F12';
+      const isF12 = rawKey === 'F12';
       const isViewSource = ctrlOrMeta && key === 'U';
       const isDevTools = ctrlOrMeta && e.shiftKey && ['I', 'J', 'C'].includes(key);
 
@@ -246,9 +253,13 @@ export default function App() {
       setLoadError(null);
       try {
         const data = await api.loadState();
+        if (!data.settings.webhookUrl) {
+          data.settings.webhookUrl = DEFAULT_WEBHOOK_URL;
+        }
         if (!data.settings.targetDriveFolderId) {
           data.settings.targetDriveFolderId = DEFAULT_DRIVE_FOLDER_ID;
         }
+        dbRef.current = data;
         setDb(data);
         if (user.role === 'vendor' && user.vendorId) {
           setSelectedVendorId(user.vendorId);
@@ -348,6 +359,7 @@ export default function App() {
 
   const persistState = useCallback(
     async (nextDb: DatabaseState, toastMsg?: string) => {
+      dbRef.current = nextDb;
       setDb(nextDb);
       try {
         await api.saveState({
@@ -384,13 +396,9 @@ export default function App() {
   }, [db, currentUser, selectedVendorId]);
 
   const handlePullGoogleSheets = useCallback(async () => {
-    if (!db) return;
-    const webhookUrl = db.settings.webhookUrl;
-    if (!webhookUrl) {
-      notify('URL Webhook Google Apps Script belum diisi.', 'error');
-      setActiveTab('sheets');
-      return;
-    }
+    const currentDb = dbRef.current || db;
+    if (!currentDb) return;
+    const webhookUrl = currentDb.settings.webhookUrl || DEFAULT_WEBHOOK_URL;
 
     setIsPullingSheets(true);
     try {
@@ -399,7 +407,8 @@ export default function App() {
       setSheetRows(rows);
 
       let updatedCount = 0;
-      const nextUnits = db.units.map((u) => {
+      const latestDb = dbRef.current || currentDb;
+      const nextUnits = latestDb.units.map((u) => {
         const matched = rows.find(
           (r) => String(r.ID_UNIT || '').trim().toLowerCase() === u.id.trim().toLowerCase()
         );
@@ -452,14 +461,14 @@ export default function App() {
       setLastSheetSync(syncTime);
 
       const nextSettings: AppSettings = {
-        ...db.settings,
-        spreadsheetId: res.spreadsheetUrl || db.settings.spreadsheetId || '',
-        spreadsheetName: res.spreadsheetName || db.settings.spreadsheetName || '',
+        ...latestDb.settings,
+        spreadsheetId: res.spreadsheetUrl || latestDb.settings.spreadsheetId || '',
+        spreadsheetName: res.spreadsheetName || latestDb.settings.spreadsheetName || '',
       };
 
       if (updatedCount > 0 || res.spreadsheetUrl) {
         await persistState(
-          { ...db, settings: nextSettings, units: nextUnits },
+          { ...latestDb, settings: nextSettings, units: nextUnits },
           updatedCount > 0
             ? `Berhasil menarik ${rows.length} baris Google Sheet dan memperbarui ${updatedCount} unit!`
             : `Terhubung ke Google Sheet (${rows.length} baris). Data lokal sudah sinkron.`
@@ -475,11 +484,12 @@ export default function App() {
   }, [db, notify, persistState]);
 
   const handleUploadSlotToGoogleSheet = async (unit: Unit, slotKey: DocSlotKey, dataUrl: string) => {
-    if (!db) return;
+    const initialDb = dbRef.current || db;
+    if (!initialDb) return;
     try {
       const res = await api.uploadPhotoToGoogleSheet({
-        webhookUrl: db.settings.webhookUrl,
-        targetFolderId: db.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID,
+        webhookUrl: initialDb.settings.webhookUrl || DEFAULT_WEBHOOK_URL,
+        targetFolderId: initialDb.settings.targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID,
         unitId: unit.id,
         slotKey,
         dataUrl,
@@ -489,9 +499,11 @@ export default function App() {
         progressPercent: unit.progres,
       });
 
-      const nextUnits = db.units.map((u) => {
+      const latestDb = dbRef.current || initialDb;
+      const nextUnits = latestDb.units.map((u) => {
         if (u.id !== unit.id) return u;
         return {
+          ...u,
           ...unit,
           [slotKey]: res.directThumbnailUrl || unit[slotKey],
           folderDriveUrl: res.folderUrl || u.folderDriveUrl,
@@ -499,10 +511,10 @@ export default function App() {
         };
       });
       await persistState({
-        ...db,
+        ...latestDb,
         settings: res.spreadsheetUrl
-          ? { ...db.settings, spreadsheetId: res.spreadsheetUrl }
-          : db.settings,
+          ? { ...latestDb.settings, spreadsheetId: res.spreadsheetUrl }
+          : latestDb.settings,
         units: nextUnits,
       });
       notify('Foto tersimpan ke Google Drive & link masuk ke Google Spreadsheet!', 'success');
@@ -517,10 +529,11 @@ export default function App() {
   };
 
   const handleSyncSingleUnitToSheet = async (unit: Unit) => {
-    if (!db) return;
+    const currentDb = dbRef.current || db;
+    if (!currentDb) return;
     try {
       await api.syncUnitToGoogleSheet({
-        webhookUrl: db.settings.webhookUrl,
+        webhookUrl: currentDb.settings.webhookUrl || DEFAULT_WEBHOOK_URL,
         unitId: unit.id,
         progressPercent: unit.progres,
         statusTagihan: unit.statusTagihan,

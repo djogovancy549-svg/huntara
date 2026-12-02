@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   CloudDownload,
@@ -18,6 +18,7 @@ import {
 import { GoogleSheetRow, Unit } from '../types/huntara';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
+  DEFAULT_WEBHOOK_URL,
   extractDriveFolderId,
   GOOGLE_APPS_SCRIPT_CODE,
 } from '../utils/formatters';
@@ -58,11 +59,23 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
   const [folderInput, setFolderInput] = useState(
     `https://drive.google.com/drive/folders/${targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID}`
   );
-  const [urlInput, setUrlInput] = useState(webhookUrl);
+  const [urlInput, setUrlInput] = useState(webhookUrl || DEFAULT_WEBHOOK_URL);
   const [sheetLinkInput, setSheetLinkInput] = useState(spreadsheetUrl || '');
   const [search, setSearch] = useState('');
   const [activeSubTab, setActiveSubTab] = useState<'settings' | 'explorer' | 'script'>('settings');
   const [isPushingAll, setIsPushingAll] = useState(false);
+
+  useEffect(() => {
+    setFolderInput(`https://drive.google.com/drive/folders/${targetDriveFolderId || DEFAULT_DRIVE_FOLDER_ID}`);
+  }, [targetDriveFolderId]);
+
+  useEffect(() => {
+    setUrlInput(webhookUrl || DEFAULT_WEBHOOK_URL);
+  }, [webhookUrl]);
+
+  useEffect(() => {
+    if (spreadsheetUrl) setSheetLinkInput(spreadsheetUrl);
+  }, [spreadsheetUrl]);
 
   const normalizedFolderId = extractDriveFolderId(folderInput) || DEFAULT_DRIVE_FOLDER_ID;
 

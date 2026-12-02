@@ -218,18 +218,20 @@ export function extractSpreadsheetId(input: string): string {
   return trimmed;
 }
 
-export const DEFAULT_DRIVE_FOLDER_ID = '18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj';
+export const DEFAULT_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbz6xzraKdr5G9DtrN6FC0GQgTyA9_Pbtf9uvnsLrMIKeP1QW5NXvwPY6Ayn4uiHjeH7/exec';
+export const DEFAULT_DRIVE_FOLDER_ID = '1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u';
 
 export const GOOGLE_APPS_SCRIPT_CODE = `/**
  * ==============================================================================
  * SISTEM INFORMASI MANAJEMEN HUNTARA BNPB - PROV. NTT
  * SCRIPT JEMBATAN WEBHOOK (GOOGLE APPS SCRIPT)
- * TARGET FOLDER DRIVE: https://drive.google.com/drive/folders/18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj
+ * TARGET FOLDER DRIVE: https://drive.google.com/drive/folders/1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u
  * TANPA LOGIN GOOGLE / TANPA FIREBASE / TANPA GOOGLE CLOUD CONSOLE
  * ==============================================================================
  */
 
-const MAIN_FOLDER_ID = "18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj";
+const MAIN_FOLDER_ID = "1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u";
 const MAIN_FOLDER_NAME = "DOKUMENTASI_SIM_HUNTARA_BNPB_NTT";
 const SHEET_NAME = "DATABASE_SIM_HUNTARA_NTT";
 

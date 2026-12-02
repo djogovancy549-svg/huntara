@@ -34,6 +34,28 @@ interface DbSchema {
   users: unknown[];
 }
 
+const EMBEDDED_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbz6xzraKdr5G9DtrN6FC0GQgTyA9_Pbtf9uvnsLrMIKeP1QW5NXvwPY6Ayn4uiHjeH7/exec';
+const EMBEDDED_DRIVE_FOLDER_ID = '1wSk1Z2u4vO2JJSRq8rpw4YHuKp2SW52u';
+const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session-secret');
+
+function getOrInitSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  try {
+    if (fs.existsSync(SESSION_SECRET_PATH)) {
+      const existing = fs.readFileSync(SESSION_SECRET_PATH, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_PATH, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
 function getDefaultDb(): DbSchema {
   return {
     settings: {
@@ -46,9 +68,8 @@ function getDefaultDb(): DbSchema {
         'DANA SIAP PAKAI PEMBANGUNAN HUNIAN SEMENTARA, DTH, INFRASTRUKTUR DARURAT DAN OPERASI PENDUKUNG PERCEPATAN PENANGANAN DARURAT BENCANA',
       alamatTujuanSurat: 'Graha BNPB Jl. Pramuka Kav. 38 Matraman - Jakarta Timur',
       minimalUnitTagihan: 10,
-      targetDriveFolderId: '18xvP9x6zhZZCZjjbmQNgyA5N4ZXIC9vj',
-      webhookUrl:
-        'https://script.google.com/macros/s/AKfycbwhI05jYqoebN8Ogw0Krl8dnQ6vAz44ydmT0WsayroyUtN6T8MX62FZz_bNHPzjJH_q/exec',
+      targetDriveFolderId: EMBEDDED_DRIVE_FOLDER_ID,
+      webhookUrl: EMBEDDED_WEBHOOK_URL,
     },
     vendors: [],
     units: [],
@@ -66,8 +87,19 @@ function readDb(): DbSchema {
     }
     const raw = fs.readFileSync(DB_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<DbSchema>;
+    const baseSettings = getDefaultDb().settings;
+    const mergedSettings: Record<string, unknown> = {
+      ...baseSettings,
+      ...(parsed.settings || {}),
+    };
+    if (!isValidGasWebhookUrl(mergedSettings.webhookUrl)) {
+      mergedSettings.webhookUrl = EMBEDDED_WEBHOOK_URL;
+    }
+    if (typeof mergedSettings.targetDriveFolderId !== 'string' || !mergedSettings.targetDriveFolderId.trim()) {
+      mergedSettings.targetDriveFolderId = EMBEDDED_DRIVE_FOLDER_ID;
+    }
     return {
-      settings: parsed.settings || getDefaultDb().settings,
+      settings: mergedSettings,
       vendors: Array.isArray(parsed.vendors) ? parsed.vendors : [],
       units: Array.isArray(parsed.units) ? parsed.units : [],
       batches: Array.isArray(parsed.batches) ? parsed.batches : [],
@@ -112,7 +144,7 @@ function isValidGasWebhookUrl(rawUrl: unknown): rawUrl is string {
   }
 }
 
-function resolveWebhookUrl(providedUrl?: unknown): string | null {
+function resolveWebhookUrl(providedUrl?: unknown): string {
   if (isValidGasWebhookUrl(providedUrl)) {
     return providedUrl.trim();
   }
@@ -121,12 +153,12 @@ function resolveWebhookUrl(providedUrl?: unknown): string | null {
   if (isValidGasWebhookUrl(saved)) {
     return saved.trim();
   }
-  return null;
+  return EMBEDDED_WEBHOOK_URL;
 }
 
 const ACTIVE_SECURITY_HEADERS = DEFAULT_SECURITY_HEADERS;
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET = getOrInitSessionSecret();
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
@@ -599,6 +631,21 @@ async function startServer() {
         return;
       }
 
+      if (typeof json?.spreadsheetUrl === 'string' && json.spreadsheetUrl.trim()) {
+        const db = readDb();
+        const nextSpreadsheetId = json.spreadsheetUrl.trim();
+        const nextSpreadsheetName =
+          typeof json?.spreadsheetName === 'string' ? json.spreadsheetName : db.settings.spreadsheetName;
+        if (
+          db.settings.spreadsheetId !== nextSpreadsheetId ||
+          db.settings.spreadsheetName !== nextSpreadsheetName
+        ) {
+          db.settings.spreadsheetId = nextSpreadsheetId;
+          db.settings.spreadsheetName = nextSpreadsheetName;
+          writeDb(db);
+        }
+      }
+
       res.json(json);
     } catch (err) {
       res.status(502).json({
@@ -628,6 +675,12 @@ async function startServer() {
       return;
     }
 
+    const db = readDb();
+    const resolvedFolderId =
+      (typeof payload.targetFolderId === 'string' && payload.targetFolderId.trim()) ||
+      (typeof db.settings?.targetDriveFolderId === 'string' && db.settings.targetDriveFolderId.trim()) ||
+      EMBEDDED_DRIVE_FOLDER_ID;
+
     try {
       const response = await fetch(webhookUrl, {
         method: 'POST',
@@ -635,7 +688,7 @@ async function startServer() {
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action: 'upload_photo',
-          targetFolderId: payload.targetFolderId,
+          targetFolderId: resolvedFolderId,
           unitId: payload.unitId,
           slotKey: payload.slotKey,
           dataUrl: payload.dataUrl,
@@ -657,6 +710,14 @@ async function startServer() {
           rawSnippet: text.slice(0, 300),
         });
         return;
+      }
+
+      if (json?.status === 'success' && typeof json?.spreadsheetUrl === 'string' && json.spreadsheetUrl.trim()) {
+        const latestDb = readDb();
+        if (latestDb.settings.spreadsheetId !== json.spreadsheetUrl.trim()) {
+          latestDb.settings.spreadsheetId = json.spreadsheetUrl.trim();
+          writeDb(latestDb);
+        }
       }
 
       res.status(json?.status === 'success' ? 200 : 502).json(json);
